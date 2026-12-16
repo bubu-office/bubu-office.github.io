@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         問長生宗門・弟子資質天賦分隊助手
 // @namespace    wcs-sect-auto-chen
-// @version      1.1.0
+// @version      1.1.1
 // @description  依資質與天賦替內門排名，自動補任執事／長老、派駐建築，分隊建議，自動派隊採集，自動招募外門。中文浮動面板，各功能可單獨開關，預設試跑。
 // @match        https://wcs-sect.jumo.workers.dev/client/*
 // @run-at       document-start
@@ -558,7 +558,7 @@
   Logic.seasonScore = function (p) { var tg = 0; Logic.talentIds(p).forEach(function (id) { var t = TALENTS[id]; if (t) tg = Math.max(tg, { h: 0, x: 1, d: 2, t: 3, s: 5, i: 4 }[t[1]] || 0); }); return Logic.aptOf(p) + Logic.gradeIdx(p.grade) * 8 + tg * 5; };
   Logic.seasonRank = function (home) { return (home.named || []).filter(function(p){return !p.hero;}).map(function (p) { return { p: p, s: Logic.seasonScore(p) }; }).sort(function (a, b) { return b.s - a.s; }); };
   // 欄位診斷：只輸出欄位名/型別/少量範例，不含帳密或憑證
-  Logic.diagnose = function (home) {
+  Logic.diagnose = function (home, extra) {
     function shape(v, d) {
       if (v == null) return String(v);
       if (Array.isArray(v)) return 'array[' + v.length + ']' + (v.length && d < 2 ? ' 例:' + shape(v[0], d + 1) : '');
@@ -585,6 +585,7 @@
     ['council','daily','weekly','letterClaims','wounded','explored'].forEach(function (k) {
       if (home[k] != null) L.push(k + ' 完整 = ' + JSON.stringify(home[k]).slice(0, 3000));
     });
+    if (extra) L.push('view/store 欄位: ' + shape(extra, 1).slice(0, 2000));
     return L.join('\n');
   };
   if (typeof module !== 'undefined'  && module.exports) { module.exports = { Logic: Logic, DEFAULTS: DEFAULTS, TALENTS: TALENTS }; return; }
@@ -788,7 +789,7 @@
     box.id = 'wcs-auto-panel';
     box.style.cssText = 'position:fixed;right:8px;top:60px;z-index:99999;width:420px;max-height:82vh;overflow:auto;background:rgba(20,24,28,.92);color:#eee;font:12px/1.5 sans-serif;padding:8px;border-radius:8px;border:1px solid #6a5;';
     box.innerHTML = '<style>#wcs-auto-panel input[type=number]{background:#1b2026!important;color:#fff!important;border:1px solid #7a8!important;border-radius:4px!important;font-size:12px!important;padding:2px 4px!important;height:auto!important;min-height:0!important;line-height:1.4!important}#wcs-auto-panel button{background:#2e4a2e!important;color:#fff!important;border:1px solid #8c8!important;border-radius:4px!important;font-size:12px!important;padding:3px 8px!important;height:auto!important;min-height:0!important;line-height:1.4!important;cursor:pointer}#wcs-auto-panel input[type=checkbox]{width:auto!important;height:auto!important;vertical-align:middle}#wcs-auto-panel table th,#wcs-auto-panel table td{color:#eee!important;white-space:nowrap;padding:1px 3px}</style>' +
-      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v1.1</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
+      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v1.1.1</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
     document.body.appendChild(box);
     box.querySelector('.wh').onclick = function () { cfg.panelOpen = !cfg.panelOpen; save(); this.lastChild.textContent = cfg.panelOpen ? '－' : '＋'; render(); };
     box.addEventListener('change', function (e) {
@@ -805,7 +806,7 @@
     box.addEventListener('click', function (e) {
       var t = e.target;
       if (t.dataset.act === 'run') round();
-      if (t.dataset.act === 'diag') { var h2 = home(); if (!h2) { note('尚無資料，無法診斷'); return; } var txt = Logic.diagnose(h2);
+      if (t.dataset.act === 'diag') { var h2 = home(); if (!h2) { note('尚無資料，無法診斷'); return; } var txt = Logic.diagnose(h2, (store && store.view) || lastView);
         try {
           var blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
           var a = document.createElement('a'); a.href = URL.createObjectURL(blob);
