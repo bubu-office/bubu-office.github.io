@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         問長生宗門・弟子資質天賦分隊助手
 // @namespace    wcs-sect-auto-chen
-// @version      1.3.2
+// @version      1.3.3
 // @description  依資質與天賦替內門排名，自動補任執事／長老、派駐建築，分隊建議，自動派隊採集，自動招募外門。中文浮動面板，各功能可單獨開關，預設試跑。
 // @match        https://wcs-sect.jumo.workers.dev/client/*
 // @run-at       document-start
@@ -541,6 +541,7 @@
           if (d > (cfg.exploreRange || 40)) return;
           if (busy[x + ',' + y]) return;
           if (cfg._bad && cfg._bad[x + ',' + y]) return;
+          if (cfg._used && cfg._used[x + ',' + y]) return; // 本輪已派的目標不重複選
           if (!best || d < best.d) best = { x: x, y: y, d: d, region: region };
         });
       }
@@ -550,27 +551,33 @@
   Logic.planExplore = function (home, cfg) {
     var want = Math.max(1, cfg.exploreTeams|0 || 1);
     var busy = (home.teams || []).filter(function (t) { return t.mode === 'explore' && t.phase !== 'idle'; }).length;
-    var out = [];
+    var out = [], notes = [];
     var used = {};
     (home.teams || []).forEach(function (t) { if (t.target) used[t.target.x + ',' + t.target.y] = 1; });
     for (var n = busy; n < want; n++) {
       var cfg2 = {}; for (var k in cfg) cfg2[k] = cfg[k];
       cfg2.exploreRange = (cfg.exploreRange|0 || 40) + n * 15;
+      cfg2._used = used;
       var tgt = Logic.exploreTarget(home, cfg2);
       if (!tgt && (cfg.exploreDepth|0) > 1) { cfg2.exploreDepth = 1; tgt = Logic.exploreTarget(home, cfg2); }
-      if (!tgt || used[tgt.x + ',' + tgt.y]) break;
+      if (!tgt) { notes.push('探索沒排滿：範圍 ' + (cfg.exploreRange || 40) + ' 格、深入 ' + (cfg.exploreDepth|0 || 10) + ' 格內找不到更多未知目標（退回邊緣一格也沒有）'); break; }
       used[tgt.x + ',' + tgt.y] = 1;
       var team = (home.teams || []).filter(function (t) {
         return t.phase === 'idle' && Logic.teamReady(t) && t.mode !== 'recruit' && !(t.named && t.named.length) && !used[t.id];
       })[0];
       if (team) used[team.id] = 1;
+      else if (!notes.length) {
+        var teams = home.teams || [], idleN = teams.filter(function (t) { return t.phase === 'idle'; }).length;
+        notes.push('探索：共 ' + teams.length + ' 隊、閒置 ' + idleN + ' 隊，但沒有閒置的全外門隊（閒置隊若有內門或在招募就不借），改臨時編 1 個外門去');
+      }
       var args = team ? { teamId: team.id } : { n: 1 };
       args.gate = null; args.from = 'home'; args.x = tgt.x; args.y = tgt.y;
       args.region = tgt.region; args.mode = 'explore'; args.named = []; args.fleet = {}; args.arrive = 'back';
       out.push({ type: 'march', args: args,
         why: '派隊探索 → ' + tgt.x + ',' + tgt.y + '（距宗門 ' + tgt.d + ' 格）' });
     }
-    return out;
+    if (!out.length && busy >= want) notes.push('探索：已有 ' + busy + ' 隊在探索，達到同時探索 ' + want + ' 隊，這輪不加派');
+    return { plan: out, notes: notes };
   };
   Logic.pendingRank = function (home) {
     return (home.pending || []).filter(function (p) { return !p.gone; }).map(function (p) {
@@ -587,7 +594,7 @@
       if (typeof v === 'object') { var ks = Object.keys(v); return '{' + ks.slice(0, 80).join(',') + (ks.length > 80 ? ',…' : '') + '}'; }
       return typeof v + ':' + String(v).slice(0, 40);
     }
-    var L = ['問長生宗門欄位診斷 v0.6（無帳密）'];
+    var L = ['問長生宗門欄位診斷 v1.3.3（無帳密）'];
     L.push('home 欄位: ' + shape(home, 0));
     ['nearSettle','outerRoom','outerTrips','res','stock','headcount','capacity','teamLimit','site','home'].forEach(function (k) { L.push(k + ' = ' + shape(home[k], 0) + (home[k] && typeof home[k] === 'object' ? ' ' + JSON.stringify(home[k]).slice(0, 200) : '')); });
     var named = home.named || [];
@@ -598,7 +605,9 @@
     L.push('identity 值分布: ' + JSON.stringify(counts));
     L.push('有 mentor/mentorId/masterId 者: ' + named.filter(function(p){return Logic.mentorIdOf(p);}).map(function(p){return p.name+'->'+Logic.mentorIdOf(p);}).slice(0,10).join('、'));
     named.slice(0, 3).forEach(function (p) { L.push(p.name + ' talents=' + JSON.stringify(p.talents || p.talent || p.traits || p.affixes || null).slice(0, 200) + ' 解析出 ' + Logic.talentIds(p).length + ' 條，表內認得 ' + Logic.talentIds(p).filter(function(id){return TALENTS[id];}).length + ' 條'); });
-    (home.teams || []).slice(0, 5).forEach(function (t) { L.push('team ' + shape(t, 0) + ' phase=' + t.phase + ' mode=' + t.mode + ' target=' + JSON.stringify(t.target || null)); });
+    L.push('teams 共 ' + (home.teams || []).length + ' 隊');
+    (home.teams || []).forEach(function (t, i) { L.push('team[' + i + '] id=' + t.id + ' phase=' + t.phase + ' mode=' + t.mode + ' named=' + ((t.named || []).length) + ' unnamed=' + JSON.stringify(t.unnamed) + ' target=' + JSON.stringify(t.target || null)); });
+    if ((home.teams || [])[0]) L.push('team[0] 欄位: ' + shape(home.teams[0], 0));
     (home.buildings || []).slice(0, 12).forEach(function (b) { L.push('building kind=' + b.kind + ' lvl=' + b.lvl + ' staff=' + b.staff + ' autoStaff=' + JSON.stringify(b.autoStaff) + ' autoMax=' + JSON.stringify(b.autoMax) + ' 欄位:' + shape(b, 0) + (b.lines ? ' lines完整=' + JSON.stringify(b.lines).slice(0, 1500) : '')); });
     ['pending','reports','auto','cand','gacha','tower','market','trades','captives','spirits','legacies','flags','population','taxCarts','camps','outings','subjects','vassal','defense','season','seasonKeep','honors','tech','practice','contest','boons','accounts','shop','journey','plaza','mirror','passages','batchLast','kills','cultMin','gifted','welcomed','ransoms','lost','gone','deco','halls','jade','items'].forEach(function (k) {
       if (home[k] != null) L.push(k + ' = ' + shape(home[k], 1).slice(0, 500));
@@ -717,24 +726,29 @@
         var bad = {};
         try { bad = JSON.parse(w.localStorage.getItem('wcsAuto.badTiles') || '{}'); } catch (e) {}
         cfg._bad = bad;
-        plan = plan.concat(Logic.planExplore(h, cfg));
+        var ex = Logic.planExplore(h, cfg); plan = plan.concat(ex.plan); planNotes = planNotes.concat(ex.notes);
       }
       teamPlan = cfg.teamSuggest ? Logic.suggestTeams(h, cfg, now()) : [];
       lastPlan = plan.slice(0, cfg.maxCmdsPerRound);
+      var exCmd = plan.filter(function (c) { return c.type === 'march' && c.args && c.args.mode === 'explore'; })[0];
+      if (exCmd && lastPlan.indexOf(exCmd) < 0 && lastPlan.length) lastPlan[lastPlan.length - 1] = exCmd; // 探索不被每輪上限擠掉
       render();
       for (var i = 0; i < lastPlan.length; i++) {
         var c = lastPlan[i];
         if (cfg.dryRun) { note('〔試跑〕' + c.why); continue; }
         var r = await sendCmd(c.type, c.args);
-        if (!r.ok && c.type === 'march' && c.args.mode === 'explore') {
-          try {
-            var bad2 = JSON.parse(w.localStorage.getItem('wcsAuto.badTiles') || '{}');
-            bad2[c.args.x + ',' + c.args.y] = Date.now();
-            w.localStorage.setItem('wcsAuto.badTiles', JSON.stringify(bad2));
-          } catch (e) {}
-        }
         note((r.ok ? '✔ ' : '✘ ') + c.why + (r.ok ? '' : '（' + (r.error || '失敗') + '）'));
-        if (!r.ok && !(c.type === 'march' && c.args.mode === 'explore')) break;
+        if (!r.ok) {
+          if (c.type === 'march' && c.args && c.args.mode === 'explore') {
+            try {
+              var bad2 = JSON.parse(w.localStorage.getItem('wcsAuto.badTiles') || '{}');
+              bad2[c.args.x + ',' + c.args.y] = 1;
+              w.localStorage.setItem('wcsAuto.badTiles', JSON.stringify(bad2));
+              note('座標 ' + c.args.x + ',' + c.args.y + ' 已記黑名單，之後跳過');
+            } catch (e) {}
+          }
+          break;
+        }
         await sleep(rnd(cfg.cmdGapMin, cfg.cmdGapMax));
       }
     } catch (e) { note('出錯：' + (e && e.message)); }
@@ -823,7 +837,7 @@
     box.id = 'wcs-auto-panel';
     box.style.cssText = 'position:fixed;right:8px;top:60px;z-index:99999;width:420px;max-height:82vh;overflow:auto;background:rgba(20,24,28,.92);color:#eee;font:12px/1.5 sans-serif;padding:8px;border-radius:8px;border:1px solid #6a5;';
     box.innerHTML = '<style>#wcs-auto-panel input[type=number]{background:#1b2026!important;color:#fff!important;border:1px solid #7a8!important;border-radius:4px!important;font-size:12px!important;padding:2px 4px!important;height:auto!important;min-height:0!important;line-height:1.4!important}#wcs-auto-panel button{background:#2e4a2e!important;color:#fff!important;border:1px solid #8c8!important;border-radius:4px!important;font-size:12px!important;padding:3px 8px!important;height:auto!important;min-height:0!important;line-height:1.4!important;cursor:pointer}#wcs-auto-panel input[type=checkbox]{width:auto!important;height:auto!important;vertical-align:middle}#wcs-auto-panel table th,#wcs-auto-panel table td{color:#eee!important;white-space:nowrap;padding:1px 3px}</style>' +
-      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v1.3.2</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
+      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v1.3.3</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
     document.body.appendChild(box);
     box.querySelector('.wh').onclick = function () { cfg.panelOpen = !cfg.panelOpen; save(); this.lastChild.textContent = cfg.panelOpen ? '－' : '＋'; render(); };
     box.addEventListener('change', function (e) {
