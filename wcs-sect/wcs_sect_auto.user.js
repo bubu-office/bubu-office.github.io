@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         問長生宗門・弟子資質天賦分隊助手
 // @namespace    wcs-sect-auto-chen
-// @version      1.2.8
+// @version      1.2.9
 // @description  依資質與天賦替內門排名，自動補任執事／長老、派駐建築，分隊建議，自動派隊採集，自動招募外門。中文浮動面板，各功能可單獨開關，預設試跑。
 // @match        https://wcs-sect.jumo.workers.dev/client/*
 // @run-at       document-start
@@ -555,8 +555,10 @@
     var team = (home.teams || []).filter(function (t) {
       return t.phase === 'idle' && Logic.teamReady(t) && t.mode !== 'recruit' && !(t.named && t.named.length);
     })[0];
-    if (!team) return [];
-    return [{ type: 'march', args: { teamId: team.id, gate: null, from: 'home', x: tgt.x, y: tgt.y, region: tgt.region, mode: 'explore', n: 1, named: [], fleet: {}, arrive: 'back' },
+    var args = team ? { teamId: team.id } : { n: 1 };
+    args.gate = null; args.from = 'home'; args.x = tgt.x; args.y = tgt.y;
+    args.region = tgt.region; args.mode = 'explore'; args.named = []; args.fleet = {}; args.arrive = 'back';
+    return [{ type: 'march', args: args,
       why: '派隊探索 → ' + tgt.x + ',' + tgt.y + '（距宗門 ' + tgt.d + ' 格）' }];
   };
   Logic.pendingRank = function (home) {
@@ -798,7 +800,7 @@
     box.id = 'wcs-auto-panel';
     box.style.cssText = 'position:fixed;right:8px;top:60px;z-index:99999;width:420px;max-height:82vh;overflow:auto;background:rgba(20,24,28,.92);color:#eee;font:12px/1.5 sans-serif;padding:8px;border-radius:8px;border:1px solid #6a5;';
     box.innerHTML = '<style>#wcs-auto-panel input[type=number]{background:#1b2026!important;color:#fff!important;border:1px solid #7a8!important;border-radius:4px!important;font-size:12px!important;padding:2px 4px!important;height:auto!important;min-height:0!important;line-height:1.4!important}#wcs-auto-panel button{background:#2e4a2e!important;color:#fff!important;border:1px solid #8c8!important;border-radius:4px!important;font-size:12px!important;padding:3px 8px!important;height:auto!important;min-height:0!important;line-height:1.4!important;cursor:pointer}#wcs-auto-panel input[type=checkbox]{width:auto!important;height:auto!important;vertical-align:middle}#wcs-auto-panel table th,#wcs-auto-panel table td{color:#eee!important;white-space:nowrap;padding:1px 3px}</style>' +
-      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v1.2.8</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
+      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v1.2.9</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
     document.body.appendChild(box);
     box.querySelector('.wh').onclick = function () { cfg.panelOpen = !cfg.panelOpen; save(); this.lastChild.textContent = cfg.panelOpen ? '－' : '＋'; render(); };
     box.addEventListener('change', function (e) {
