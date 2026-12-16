@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         問長生宗門・弟子資質天賦分隊助手
 // @namespace    wcs-sect-auto-chen
-// @version      0.3.0
+// @version      0.4.0
 // @description  依資質與天賦替內門排名，自動補任執事／長老、派駐建築，分隊建議，自動派隊採集，自動招募外門。中文浮動面板，各功能可單獨開關，預設試跑。
 // @match        https://wcs-sect.jumo.workers.dev/client/*
 // @run-at       document-start
@@ -308,14 +308,20 @@
       if (teams[ti].length < size) teams[ti].push(x);
       ti += dir; if (ti >= n) { ti = n - 1; dir = -1; } if (ti < 0) { ti = 0; dir = 1; }
     });
+    var outerWant = Math.max(0, cfg.formOuter | 0);
+    var outerInTeams = (home.teams || []).reduce(function (a, t) { return a + (t.unnamed || 0); }, 0);
+    var outerAvail = home.headcount && typeof home.headcount.unnamed === 'number' ? Math.max(0, home.headcount.unnamed - outerInTeams) : null;
+    var outerLeft = outerAvail;
     return teams.filter(function (t) { return t.length; }).map(function (t) {
+      var outer = outerWant;
+      if (outerLeft != null) { outer = Math.min(outer, outerLeft); outerLeft -= outer; }
       var g = 0, c = 0;
       t.forEach(function (x) { g = Math.max(g, x.tt.gather); c += x.tt.combat; });
       var races = {}; t.forEach(function (x) { races[x.p.race] = (races[x.p.race] || 0) + 1; });
       var kin = Object.keys(races).some(function (r) { return races[r] >= 3; });
-      return { ids: t.map(function (x) { return x.p.id; }), names: t.map(function (x) { return x.p.name; }),
+      return { ids: t.map(function (x) { return x.p.id; }), names: t.map(function (x) { return x.p.name; }), outer: outer,
         power: Math.round(t.reduce(function (a, x) { return a + x.pw; }, 0)),
-        note: '外出天賦 採集/歷練最高 ' + Logic.pct(g) + '，戰鬥天賦合計 ' + Logic.pct(c) + (kin ? '，同大系3人加成' : '') };
+        note: '內門 ' + t.length + ' 人＋外門 ' + outer + ' 人' + (outerWant > outer ? '（外門可用約 ' + outerAvail + ' 人，不夠照設定帶）' : '') + '；外出天賦 採集/歷練最高 ' + Logic.pct(g) + '，戰鬥天賦合計 ' + Logic.pct(c) + (kin ? '，同大系3人加成' : '') };
     });
   };
 
@@ -405,10 +411,10 @@
     function shape(v, d) {
       if (v == null) return String(v);
       if (Array.isArray(v)) return 'array[' + v.length + ']' + (v.length && d < 2 ? ' 例:' + shape(v[0], d + 1) : '');
-      if (typeof v === 'object') { var ks = Object.keys(v); return '{' + ks.slice(0, 40).join(',') + (ks.length > 40 ? ',…' : '') + '}'; }
+      if (typeof v === 'object') { var ks = Object.keys(v); return '{' + ks.slice(0, 80).join(',') + (ks.length > 80 ? ',…' : '') + '}'; }
       return typeof v + ':' + String(v).slice(0, 40);
     }
-    var L = ['問長生宗門欄位診斷 v0.3（無帳密）'];
+    var L = ['問長生宗門欄位診斷 v0.4（無帳密）'];
     L.push('home 欄位: ' + shape(home, 0));
     ['nearSettle','outerRoom','outerTrips','res','stock','headcount','capacity','teamLimit','site','home'].forEach(function (k) { L.push(k + ' = ' + shape(home[k], 0) + (home[k] && typeof home[k] === 'object' ? ' ' + JSON.stringify(home[k]).slice(0, 200) : '')); });
     var named = home.named || [];
@@ -507,7 +513,7 @@
       if (cfg.autoFormOn && teamPlan.length === 0) {
         var sug = Logic.suggestTeams(h, cfg, now());
         var teamsNow = (h.teams || []).length, limit = h.teamLimit || cfg.teamLimitGuess;
-        if (sug.length && teamsNow < limit) plan.push({ type: 'teamForm', args: { n: cfg.formOuter || 0, named: sug[0].ids, from: 'home', fleet: {}, manual: false }, why: '自動編隊：' + sug[0].names.join('、') });
+        if (sug.length && teamsNow < limit) plan.push({ type: 'teamForm', args: { n: sug[0].outer || 0, named: sug[0].ids, from: 'home', fleet: {}, manual: false }, why: '自動編隊：' + sug[0].names.join('、') + '＋外門 ' + (sug[0].outer || 0) + ' 人' });
       }
       if (cfg.dispatchOn) { var d = Logic.planDispatch(h, cfg, now(), memo); plan = plan.concat(d.plan); planNotes = planNotes.concat(d.notes); }
       if (cfg.recruitOuterOn) { var rr = Logic.planRecruitOuter(h, cfg); plan = plan.concat(rr.plan); planNotes = planNotes.concat(rr.notes); }
@@ -527,8 +533,8 @@
   }
   async function formSuggestedTeam(i) {
     var t = teamPlan[i]; if (!t) return;
-    if (!w.confirm('照建議編成新隊：' + t.names.join('、') + '？')) return;
-    var r = await sendCmd('teamForm', { n: cfg.formOuter || 0, named: t.ids, from: 'home', fleet: {}, manual: false }); // 【待驗證】
+    if (!w.confirm('照建議編成新隊：' + t.names.join('、') + '＋外門 ' + (t.outer || 0) + ' 人？')) return;
+    var r = await sendCmd('teamForm', { n: t.outer || 0, named: t.ids, from: 'home', fleet: {}, manual: false });
     note((r.ok ? '✔ 已編隊：' : '✘ 編隊失敗：') + t.names.join('、') + (r.ok ? '' : '（' + (r.error || '') + '）'));
   }
   function loop() { round(); setTimeout(loop, rnd(cfg.intervalMin, cfg.intervalMax) * 1000); }
@@ -567,7 +573,11 @@
       tog('recruitOuterOn', '自動招募外門到滿（保留資源）') +
       '<div>　保留比例 ' + num('reservePct', Math.round((cfg.reservePct || 0) * 100), '3em') + '%　至少保留 靈石' + num('reserve.stone', cfg.reserve.stone, '4em') + ' 仙材' + num('reserve.mat', cfg.reserve.mat, '4em') + ' 靈藥' + num('reserve.herb', cfg.reserve.herb, '4em') + '</div>' +
       '<div>　每輪最多招 ' + num('recruitPerRound', cfg.recruitPerRound) + ' 人</div>' +
-      '<div>每隊人數 ' + num('teamSize', cfg.teamSize) + ' 編隊時外門人數 ' + num('formOuter', cfg.formOuter) + ' 保留待命內門 ' + num('jobKeepIdle', cfg.jobKeepIdle) + '</div>' +
+      '<div style="border:1px solid #6a5;border-radius:6px;padding:6px;margin:6px 0"><b>自動編隊設定</b><br>' +
+      '每隊內門弟子 ' + num('teamSize', cfg.teamSize, '4em') + ' 人<br>' +
+      '每隊外門弟子 ' + num('formOuter', cfg.formOuter, '4em') + ' 人（0＝不帶外門，自己填想要的人數）<br>' +
+      '最多隊伍數 ' + num('teamLimitGuess', cfg.teamLimitGuess, '4em') + ' 隊（遊戲沒給上限欄位，自己調整）<br>' +
+      '保留待命內門 ' + num('jobKeepIdle', cfg.jobKeepIdle, '4em') + ' 人</div>' +
       '<div>分數權重：資質' + num('w.apt', cfg.w.apt, '2.5em') + ' 品級' + num('w.grade', cfg.w.grade, '2.5em') + ' 天賦品' + num('w.talent', cfg.w.talent, '2.5em') + ' 境界' + num('w.realm', cfg.w.realm, '2.5em') + '</div>' +
       '<button data-act="run">立即執行一輪</button> <button data-act="diag">欄位診斷（複製報告）</button>' +
       (h && h.named ? '<div style="margin-top:4px"><b>季末留任參考</b>（只看資質/品級/天賦，不看境界）：' + esc(Logic.seasonRank(h).slice(0, 20).map(function (x) { return x.p.name; }).join('、')) + '</div>' : '') +
@@ -587,7 +597,7 @@
     box = document.createElement('div');
     box.id = 'wcs-auto-panel';
     box.style.cssText = 'position:fixed;right:8px;top:60px;z-index:99999;width:420px;max-height:82vh;overflow:auto;background:rgba(20,24,28,.92);color:#eee;font:12px/1.5 sans-serif;padding:8px;border-radius:8px;border:1px solid #6a5;';
-    box.innerHTML = '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v0.3</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
+    box.innerHTML = '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v0.4</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
     document.body.appendChild(box);
     box.querySelector('.wh').onclick = function () { cfg.panelOpen = !cfg.panelOpen; save(); this.lastChild.textContent = cfg.panelOpen ? '－' : '＋'; render(); };
     box.addEventListener('change', function (e) {
