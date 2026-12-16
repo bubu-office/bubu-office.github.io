@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         問長生宗門・弟子資質天賦分隊助手
 // @namespace    wcs-sect-auto-chen
-// @version      0.5.2
+// @version      0.6.0
 // @description  依資質與天賦替內門排名，自動補任執事／長老、派駐建築，分隊建議，自動派隊採集，自動招募外門。中文浮動面板，各功能可單獨開關，預設試跑。
 // @match        https://wcs-sect.jumo.workers.dev/client/*
 // @run-at       document-start
@@ -433,6 +433,11 @@
     return { plan: plan, notes: notes };
   };
 
+  Logic.pendingRank = function (home) {
+    return (home.pending || []).filter(function (p) { return !p.gone; }).map(function (p) {
+      return { p: p, s: (p.apt || 0) + Logic.gradeIdx(p.grade) * 8 };
+    }).sort(function (a, b) { return b.s - a.s; });
+  };
   Logic.seasonScore = function (p) { var tg = 0; Logic.talentIds(p).forEach(function (id) { var t = TALENTS[id]; if (t) tg = Math.max(tg, { h: 0, x: 1, d: 2, t: 3, s: 5, i: 4 }[t[1]] || 0); }); return Logic.aptOf(p) + Logic.gradeIdx(p.grade) * 8 + tg * 5; };
   Logic.seasonRank = function (home) { return (home.named || []).filter(function(p){return !p.hero;}).map(function (p) { return { p: p, s: Logic.seasonScore(p) }; }).sort(function (a, b) { return b.s - a.s; }); };
   // 欄位診斷：只輸出欄位名/型別/少量範例，不含帳密或憑證
@@ -443,7 +448,7 @@
       if (typeof v === 'object') { var ks = Object.keys(v); return '{' + ks.slice(0, 80).join(',') + (ks.length > 80 ? ',…' : '') + '}'; }
       return typeof v + ':' + String(v).slice(0, 40);
     }
-    var L = ['問長生宗門欄位診斷 v0.5（無帳密）'];
+    var L = ['問長生宗門欄位診斷 v0.6（無帳密）'];
     L.push('home 欄位: ' + shape(home, 0));
     ['nearSettle','outerRoom','outerTrips','res','stock','headcount','capacity','teamLimit','site','home'].forEach(function (k) { L.push(k + ' = ' + shape(home[k], 0) + (home[k] && typeof home[k] === 'object' ? ' ' + JSON.stringify(home[k]).slice(0, 200) : '')); });
     var named = home.named || [];
@@ -456,8 +461,12 @@
     named.slice(0, 3).forEach(function (p) { L.push(p.name + ' talents=' + JSON.stringify(p.talents || p.talent || p.traits || p.affixes || null).slice(0, 200) + ' 解析出 ' + Logic.talentIds(p).length + ' 條，表內認得 ' + Logic.talentIds(p).filter(function(id){return TALENTS[id];}).length + ' 條'); });
     (home.teams || []).slice(0, 5).forEach(function (t) { L.push('team ' + shape(t, 0) + ' phase=' + t.phase + ' mode=' + t.mode + ' target=' + JSON.stringify(t.target || null)); });
     (home.buildings || []).slice(0, 12).forEach(function (b) { L.push('building kind=' + b.kind + ' lvl=' + b.lvl + ' staff=' + b.staff + ' autoStaff=' + JSON.stringify(b.autoStaff) + ' autoMax=' + JSON.stringify(b.autoMax) + ' 欄位:' + shape(b, 0)); });
-    ['pending','reports','auto','cand','gacha','tower','market','trades','captives','spirits','legacies','flags','population','taxCarts','camps','outings','subjects','vassal','defense'].forEach(function (k) {
+    ['pending','reports','auto','cand','gacha','tower','market','trades','captives','spirits','legacies','flags','population','taxCarts','camps','outings','subjects','vassal','defense','season','seasonKeep','honors','tech','practice','contest','boons','accounts','shop','journey','plaza','mirror','passages','batchLast','kills','cultMin','gifted','welcomed','ransoms','lost','gone','deco','halls','jade','items'].forEach(function (k) {
       if (home[k] != null) L.push(k + ' = ' + shape(home[k], 1).slice(0, 500));
+    });
+    // 重點系統給完整內容（截 3000 字），不是只有形狀
+    ['council','daily','weekly','letterClaims','wounded'].forEach(function (k) {
+      if (home[k] != null) L.push(k + ' 完整 = ' + JSON.stringify(home[k]).slice(0, 3000));
     });
     return L.join('\n');
   };
@@ -613,6 +622,16 @@
       '<div>分數權重：資質' + num('w.apt', cfg.w.apt, '2.5em') + ' 品級' + num('w.grade', cfg.w.grade, '2.5em') + ' 天賦品' + num('w.talent', cfg.w.talent, '2.5em') + ' 境界' + num('w.realm', cfg.w.realm, '2.5em') + '</div>' +
       '<button data-act="run">立即執行一輪</button> <button data-act="diag">欄位診斷（複製報告）</button>' +
       (h && h.named ? '<div style="margin-top:4px"><b>季末留任參考</b>（只看資質/品級/天賦，不看境界）：' + esc(Logic.seasonRank(h).slice(0, 20).map(function (x) { return x.p.name; }).join('、')) + '</div>' : '') +
+      (function () {
+        if (!h) return '';
+        var out = '';
+        var pr = Logic.pendingRank(h);
+        if (pr.length) out += '<div style="margin-top:4px"><b>待安置候選 ' + pr.length + ' 人（前5）</b>' + pr.slice(0, 5).map(function (x) {
+          return '<div>• ' + esc(x.p.name) + ' 資質' + (x.p.apt || '?') + ' ' + (GRADE_NAME[x.p.grade] || x.p.grade || '') + '品 ' + esc(Logic.talentText(x.p, 2)) + '</div>';
+        }).join('') + '</div>';
+        if (Array.isArray(h.wounded) && h.wounded.length) out += '<div style="color:#f99">傷員 ' + h.wounded.length + ' 人，記得醫治（自動醫治待欄位確認）</div>';
+        return out;
+      })() +
       (lastPlan.length ? '<div style="margin-top:4px"><b>本輪計畫</b><br>' + lastPlan.map(function (c) { return esc(c.why); }).join('<br>') + '</div>' : '') +
       (planNotes.length ? '<div style="opacity:.8">' + planNotes.map(esc).join('<br>') + '</div>' : '') +
       (cfg.teamSuggest ? '<div style="margin-top:4px"><b>分隊建議</b>' + (tp || (function () {
@@ -636,7 +655,7 @@
     box.id = 'wcs-auto-panel';
     box.style.cssText = 'position:fixed;right:8px;top:60px;z-index:99999;width:420px;max-height:82vh;overflow:auto;background:rgba(20,24,28,.92);color:#eee;font:12px/1.5 sans-serif;padding:8px;border-radius:8px;border:1px solid #6a5;';
     box.innerHTML = '<style>#wcs-auto-panel input[type=number]{background:#1b2026!important;color:#fff!important;border:1px solid #7a8!important;border-radius:4px!important;font-size:12px!important;padding:2px 4px!important;height:auto!important;min-height:0!important;line-height:1.4!important}#wcs-auto-panel button{background:#2e4a2e!important;color:#fff!important;border:1px solid #8c8!important;border-radius:4px!important;font-size:12px!important;padding:3px 8px!important;height:auto!important;min-height:0!important;line-height:1.4!important;cursor:pointer}#wcs-auto-panel input[type=checkbox]{width:auto!important;height:auto!important;vertical-align:middle}#wcs-auto-panel table th,#wcs-auto-panel table td{color:#eee!important;white-space:nowrap;padding:1px 3px}</style>' +
-      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v0.5.2</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
+      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v0.6</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
     document.body.appendChild(box);
     box.querySelector('.wh').onclick = function () { cfg.panelOpen = !cfg.panelOpen; save(); this.lastChild.textContent = cfg.panelOpen ? '－' : '＋'; render(); };
     box.addEventListener('change', function (e) {
