@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         問長生宗門・弟子資質天賦分隊助手
 // @namespace    wcs-sect-auto-chen
-// @version      1.2.0
+// @version      1.2.1
 // @description  依資質與天賦替內門排名，自動補任執事／長老、派駐建築，分隊建議，自動派隊採集，自動招募外門。中文浮動面板，各功能可單獨開關，預設試跑。
 // @match        https://wcs-sect.jumo.workers.dev/client/*
 // @run-at       document-start
@@ -703,24 +703,27 @@
     var fns = await findTileFns();
     if (!fns || !h || !h.home || !h.explored) return null;
     var region = h.home.region, map = h.explored[region] || {};
-    var hx = h.home.x, hy = h.home.y, rows = [];
+    var hx = h.home.x, hy = h.home.y, rows = [], cells = [];
     Object.keys(map).forEach(function (ys) {
       var y = +ys, arr = map[ys] || [];
-      if (Math.abs(y - hy) > 40) return;
+      if (Math.abs(y - hy) > 25) return;
       for (var i = 0; i + 1 < arr.length; i += 2) {
-        for (var x = Math.max(arr[i], hx - 40); x <= Math.min(arr[i + 1], hx + 40); x++) {
-          try {
-            var t = fns.tile(region, x, y, Date.now());
-            if (!t || t.cost === null) continue;
-            var r = fns.res ? fns.res(t, region) : null;
-            if (!r || !r.resource) continue;
-            var rate = fns.rate ? fns.rate(t, region, t.level, 1, 1, 1) : {};
-            rows.push({ x: x, y: y, level: t.level, name: t.name || t.biome, resource: r.resource,
-              rate: rate[r.resource] || 0, d: Math.abs(x - hx) + Math.abs(y - hy) });
-          } catch (e) { /* 略過 */ }
-        }
+        for (var x = Math.max(arr[i], hx - 25); x <= Math.min(arr[i + 1], hx + 25); x++) cells.push([x, y]);
       }
     });
+    for (var ci = 0; ci < cells.length; ci++) {
+      if (ci % 100 === 99) await sleep(0); // 分段讓出主執行緒，不凍結頁面
+      var x = cells[ci][0], y = cells[ci][1];
+      try {
+        var t = fns.tile(region, x, y, Date.now());
+        if (!t || t.cost === null) continue;
+        var r = fns.res ? fns.res(t, region) : null;
+        if (!r || !r.resource) continue;
+        var rate = fns.rate ? fns.rate(t, region, t.level, 1, 1, 1) : {};
+        rows.push({ x: x, y: y, level: t.level, name: t.name || t.biome, resource: r.resource,
+          rate: rate[r.resource] || 0, d: Math.abs(x - hx) + Math.abs(y - hy) });
+      } catch (e) { /* 略過 */ }
+    }
     tileScan = rows; tileScanAt = Date.now();
     return rows;
   }
@@ -816,7 +819,7 @@
       (function () {
         if (!tileScan || !tileScan.length) return '<div style="margin-top:4px"><b>地圖資源</b> 掃描中…（按立即執行一輪觸發）</div>';
         var names = { stone: '靈石', mat: '仙材', herb: '靈藥' };
-        var out = '<div style="margin-top:4px"><b>地圖資源（宗門40格內，已探索）</b>';
+        var out = '<div style="margin-top:4px"><b>地圖資源（宗門25格內，已探索）</b>';
         ['stone','mat','herb'].forEach(function (k) {
           var top = tileScan.filter(function (r) { return r.resource === k; })
             .sort(function (a, b) { return (b.rate - a.rate) || (a.d - b.d); }).slice(0, 3);
@@ -859,7 +862,7 @@
     box.id = 'wcs-auto-panel';
     box.style.cssText = 'position:fixed;right:8px;top:60px;z-index:99999;width:420px;max-height:82vh;overflow:auto;background:rgba(20,24,28,.92);color:#eee;font:12px/1.5 sans-serif;padding:8px;border-radius:8px;border:1px solid #6a5;';
     box.innerHTML = '<style>#wcs-auto-panel input[type=number]{background:#1b2026!important;color:#fff!important;border:1px solid #7a8!important;border-radius:4px!important;font-size:12px!important;padding:2px 4px!important;height:auto!important;min-height:0!important;line-height:1.4!important}#wcs-auto-panel button{background:#2e4a2e!important;color:#fff!important;border:1px solid #8c8!important;border-radius:4px!important;font-size:12px!important;padding:3px 8px!important;height:auto!important;min-height:0!important;line-height:1.4!important;cursor:pointer}#wcs-auto-panel input[type=checkbox]{width:auto!important;height:auto!important;vertical-align:middle}#wcs-auto-panel table th,#wcs-auto-panel table td{color:#eee!important;white-space:nowrap;padding:1px 3px}</style>' +
-      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v1.2</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
+      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v1.2.1</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
     document.body.appendChild(box);
     box.querySelector('.wh').onclick = function () { cfg.panelOpen = !cfg.panelOpen; save(); this.lastChild.textContent = cfg.panelOpen ? '－' : '＋'; render(); };
     box.addEventListener('change', function (e) {
