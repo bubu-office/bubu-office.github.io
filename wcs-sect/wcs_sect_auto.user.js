@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         問長生宗門・弟子資質天賦分隊助手
 // @namespace    wcs-sect-auto-chen
-// @version      0.7.0
+// @version      0.7.1
 // @description  依資質與天賦替內門排名，自動補任執事／長老、派駐建築，分隊建議，自動派隊採集，自動招募外門。中文浮動面板，各功能可單獨開關，預設試跑。
 // @match        https://wcs-sect.jumo.workers.dev/client/*
 // @run-at       document-start
@@ -40,7 +40,7 @@
   var IDENTITY_NAME = { inner: '內門', personal: '親傳', true: '真傳' };
   var SEATS = { elder: [1, 5, 10, 15], deacon: [1, 3, 5, 7, 9, 12, 15, 18] };
   var ELDER_REALM = 4;
-  var STAFFABLE = { mine: '靈石礦', field: '採材場', garden: '藥圃', library: '藏經閣', alchemy: '煉丹房', forge: '煉器坊' };
+  var STAFFABLE = { mine: '靈石礦', field: '採材場', garden: '藥圃', library: '藏經閣' }; // 煉丹房/煉器坊不能用 namedJob 派駐（伺服器回「只能派到已落成的資源建築」）
   var MAX_STAFF = 100;
   var EFF_SHORT = { study: '研習', insight: '感悟', garden: '藥圃', alchemy: '煉丹', receivedHeal: '受療', gather: '採集', hp: '生命', teaching: '傳功', forge: '煉器', atk: '攻擊', qi: '真氣', heal: '治療', pillXw: '丹藥修為', move: '移速', tripYield: '歷練收成', def: '防禦', movingDr: '移動減傷', tutor: '教徒', mine: '靈石礦', hit: '命中', eliteOutput: '對首領', evade: '閃避', attack: '普攻', controlResist: '抗控', cultivate: '修煉', debuffDurationReduce: '減負面', penetration: '穿透', shield: '護盾', field: '採材場', pupil: '隨師', qiRegen: '回氣', area: '範圍', escape: '免戰死', cooldown: '冷卻', grow: '育草', find: '寶箱', skill: '招式', crit: '暴擊', dr: '減傷', lifeSteal: '吸血' };
 
@@ -636,7 +636,7 @@
       '<div style="margin:4px 0">' + (sock ? '已借用遊戲連線' : '等待遊戲連線…') + '・' + (store ? '讀取遊戲資料' : (lastView ? '讀取連線資料' : '尚無資料')) + (outer ? '・' + outer : '') + '</div>' +
       tog('dryRun', '試跑（只列出，不真的做）') + tog('rankOn', '資質／天賦排名') +
       tog('officeOn', '自動補任執事／長老（只補空席，看天賦）') + tog('officeReplace', '　允許撤換明顯較差的現任者') +
-      tog('jobOn', '自動派內門駐守資源建築／藏經閣／煉丹房／煉器坊（看該建築天賦）') + tog('jobReplace', '　天賦明顯較好時換下駐守者') +
+      tog('jobOn', '自動派內門駐守資源建築／藏經閣（看該建築天賦）') + tog('jobReplace', '　天賦明顯較好時換下駐守者') +
       tog('teamSuggest', '分隊建議') + tog('autoFormOn', '自動依建議編隊（不派出）') +
       tog('dispatchOn', '自動派隊：回來的隊伍再去採集') +
       '<div>　採集座標（沒記錄時用）：<input data-t="x" type="number" value="' + (cfg.dispatchTarget && cfg.dispatchTarget.x != null ? cfg.dispatchTarget.x : '') + '" style="width:3.5em"> , <input data-t="y" type="number" value="' + (cfg.dispatchTarget && cfg.dispatchTarget.y != null ? cfg.dispatchTarget.y : '') + '" style="width:3.5em"></div>' +
@@ -684,7 +684,7 @@
     box.id = 'wcs-auto-panel';
     box.style.cssText = 'position:fixed;right:8px;top:60px;z-index:99999;width:420px;max-height:82vh;overflow:auto;background:rgba(20,24,28,.92);color:#eee;font:12px/1.5 sans-serif;padding:8px;border-radius:8px;border:1px solid #6a5;';
     box.innerHTML = '<style>#wcs-auto-panel input[type=number]{background:#1b2026!important;color:#fff!important;border:1px solid #7a8!important;border-radius:4px!important;font-size:12px!important;padding:2px 4px!important;height:auto!important;min-height:0!important;line-height:1.4!important}#wcs-auto-panel button{background:#2e4a2e!important;color:#fff!important;border:1px solid #8c8!important;border-radius:4px!important;font-size:12px!important;padding:3px 8px!important;height:auto!important;min-height:0!important;line-height:1.4!important;cursor:pointer}#wcs-auto-panel input[type=checkbox]{width:auto!important;height:auto!important;vertical-align:middle}#wcs-auto-panel table th,#wcs-auto-panel table td{color:#eee!important;white-space:nowrap;padding:1px 3px}</style>' +
-      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v0.7</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
+      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v0.7.1</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
     document.body.appendChild(box);
     box.querySelector('.wh').onclick = function () { cfg.panelOpen = !cfg.panelOpen; save(); this.lastChild.textContent = cfg.panelOpen ? '－' : '＋'; render(); };
     box.addEventListener('change', function (e) {
