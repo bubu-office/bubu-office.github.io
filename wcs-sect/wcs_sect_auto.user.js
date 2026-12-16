@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         問長生宗門・弟子資質天賦分隊助手
 // @namespace    wcs-sect-auto-chen
-// @version      0.6.0
+// @version      0.6.1
 // @description  依資質與天賦替內門排名，自動補任執事／長老、派駐建築，分隊建議，自動派隊採集，自動招募外門。中文浮動面板，各功能可單獨開關，預設試跑。
 // @match        https://wcs-sect.jumo.workers.dev/client/*
 // @run-at       document-start
@@ -620,7 +620,7 @@
       '最多隊伍數 ' + num('teamLimitGuess', cfg.teamLimitGuess, '4em') + ' 隊（遊戲沒給上限欄位，自己調整）<br>' +
       '保留待命內門 ' + num('jobKeepIdle', cfg.jobKeepIdle, '4em') + ' 人</div>' +
       '<div>分數權重：資質' + num('w.apt', cfg.w.apt, '2.5em') + ' 品級' + num('w.grade', cfg.w.grade, '2.5em') + ' 天賦品' + num('w.talent', cfg.w.talent, '2.5em') + ' 境界' + num('w.realm', cfg.w.realm, '2.5em') + '</div>' +
-      '<button data-act="run">立即執行一輪</button> <button data-act="diag">欄位診斷（複製報告）</button>' +
+      '<button data-act="run">立即執行一輪</button> <button data-act="diag">欄位診斷（下載檔案）</button>' +
       (h && h.named ? '<div style="margin-top:4px"><b>季末留任參考</b>（只看資質/品級/天賦，不看境界）：' + esc(Logic.seasonRank(h).slice(0, 20).map(function (x) { return x.p.name; }).join('、')) + '</div>' : '') +
       (function () {
         if (!h) return '';
@@ -655,7 +655,7 @@
     box.id = 'wcs-auto-panel';
     box.style.cssText = 'position:fixed;right:8px;top:60px;z-index:99999;width:420px;max-height:82vh;overflow:auto;background:rgba(20,24,28,.92);color:#eee;font:12px/1.5 sans-serif;padding:8px;border-radius:8px;border:1px solid #6a5;';
     box.innerHTML = '<style>#wcs-auto-panel input[type=number]{background:#1b2026!important;color:#fff!important;border:1px solid #7a8!important;border-radius:4px!important;font-size:12px!important;padding:2px 4px!important;height:auto!important;min-height:0!important;line-height:1.4!important}#wcs-auto-panel button{background:#2e4a2e!important;color:#fff!important;border:1px solid #8c8!important;border-radius:4px!important;font-size:12px!important;padding:3px 8px!important;height:auto!important;min-height:0!important;line-height:1.4!important;cursor:pointer}#wcs-auto-panel input[type=checkbox]{width:auto!important;height:auto!important;vertical-align:middle}#wcs-auto-panel table th,#wcs-auto-panel table td{color:#eee!important;white-space:nowrap;padding:1px 3px}</style>' +
-      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v0.6</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
+      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v0.6.1</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
     document.body.appendChild(box);
     box.querySelector('.wh').onclick = function () { cfg.panelOpen = !cfg.panelOpen; save(); this.lastChild.textContent = cfg.panelOpen ? '－' : '＋'; render(); };
     box.addEventListener('change', function (e) {
@@ -672,7 +672,15 @@
     box.addEventListener('click', function (e) {
       var t = e.target;
       if (t.dataset.act === 'run') round();
-      if (t.dataset.act === 'diag') { var h2 = home(); if (!h2) { note('尚無資料，無法診斷'); return; } var txt = Logic.diagnose(h2); if (w.navigator && w.navigator.clipboard) w.navigator.clipboard.writeText(txt).then(function(){ note('診斷報告已複製，貼給瀨戶環奈即可'); }, function(){ note(txt); }); else note(txt); }
+      if (t.dataset.act === 'diag') { var h2 = home(); if (!h2) { note('尚無資料，無法診斷'); return; } var txt = Logic.diagnose(h2);
+        try {
+          var blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
+          var a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+          a.download = 'wcs-diagnose-' + new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') + '.txt';
+          document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
+          note('診斷檔案已下載，把檔案傳給瀨戶環奈即可');
+        } catch (e) { note(txt); } }
       if (t.dataset.team != null) formSuggestedTeam(+t.dataset.team);
     });
     render();
