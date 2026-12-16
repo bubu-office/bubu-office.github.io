@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         問長生宗門・弟子資質天賦分隊助手
 // @namespace    wcs-sect-auto-chen
-// @version      0.7.1
+// @version      0.7.2
 // @description  依資質與天賦替內門排名，自動補任執事／長老、派駐建築，分隊建議，自動派隊採集，自動招募外門。中文浮動面板，各功能可單獨開關，預設試跑。
 // @match        https://wcs-sect.jumo.workers.dev/client/*
 // @run-at       document-start
@@ -488,7 +488,7 @@
     L.push('有 mentor/mentorId/masterId 者: ' + named.filter(function(p){return Logic.mentorIdOf(p);}).map(function(p){return p.name+'->'+Logic.mentorIdOf(p);}).slice(0,10).join('、'));
     named.slice(0, 3).forEach(function (p) { L.push(p.name + ' talents=' + JSON.stringify(p.talents || p.talent || p.traits || p.affixes || null).slice(0, 200) + ' 解析出 ' + Logic.talentIds(p).length + ' 條，表內認得 ' + Logic.talentIds(p).filter(function(id){return TALENTS[id];}).length + ' 條'); });
     (home.teams || []).slice(0, 5).forEach(function (t) { L.push('team ' + shape(t, 0) + ' phase=' + t.phase + ' mode=' + t.mode + ' target=' + JSON.stringify(t.target || null)); });
-    (home.buildings || []).slice(0, 12).forEach(function (b) { L.push('building kind=' + b.kind + ' lvl=' + b.lvl + ' staff=' + b.staff + ' autoStaff=' + JSON.stringify(b.autoStaff) + ' autoMax=' + JSON.stringify(b.autoMax) + ' 欄位:' + shape(b, 0)); });
+    (home.buildings || []).slice(0, 12).forEach(function (b) { L.push('building kind=' + b.kind + ' lvl=' + b.lvl + ' staff=' + b.staff + ' autoStaff=' + JSON.stringify(b.autoStaff) + ' autoMax=' + JSON.stringify(b.autoMax) + ' 欄位:' + shape(b, 0) + (b.lines ? ' lines完整=' + JSON.stringify(b.lines).slice(0, 1500) : '')); });
     ['pending','reports','auto','cand','gacha','tower','market','trades','captives','spirits','legacies','flags','population','taxCarts','camps','outings','subjects','vassal','defense','season','seasonKeep','honors','tech','practice','contest','boons','accounts','shop','journey','plaza','mirror','passages','batchLast','kills','cultMin','gifted','welcomed','ransoms','lost','gone','deco','halls','jade','items'].forEach(function (k) {
       if (home[k] != null) L.push(k + ' = ' + shape(home[k], 1).slice(0, 500));
     });
@@ -684,7 +684,7 @@
     box.id = 'wcs-auto-panel';
     box.style.cssText = 'position:fixed;right:8px;top:60px;z-index:99999;width:420px;max-height:82vh;overflow:auto;background:rgba(20,24,28,.92);color:#eee;font:12px/1.5 sans-serif;padding:8px;border-radius:8px;border:1px solid #6a5;';
     box.innerHTML = '<style>#wcs-auto-panel input[type=number]{background:#1b2026!important;color:#fff!important;border:1px solid #7a8!important;border-radius:4px!important;font-size:12px!important;padding:2px 4px!important;height:auto!important;min-height:0!important;line-height:1.4!important}#wcs-auto-panel button{background:#2e4a2e!important;color:#fff!important;border:1px solid #8c8!important;border-radius:4px!important;font-size:12px!important;padding:3px 8px!important;height:auto!important;min-height:0!important;line-height:1.4!important;cursor:pointer}#wcs-auto-panel input[type=checkbox]{width:auto!important;height:auto!important;vertical-align:middle}#wcs-auto-panel table th,#wcs-auto-panel table td{color:#eee!important;white-space:nowrap;padding:1px 3px}</style>' +
-      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v0.7.1</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
+      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v0.7.2</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
     document.body.appendChild(box);
     box.querySelector('.wh').onclick = function () { cfg.panelOpen = !cfg.panelOpen; save(); this.lastChild.textContent = cfg.panelOpen ? '－' : '＋'; render(); };
     box.addEventListener('change', function (e) {
