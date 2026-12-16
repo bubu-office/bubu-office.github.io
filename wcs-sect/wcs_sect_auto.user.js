@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         問長生宗門・弟子資質天賦分隊助手
 // @namespace    wcs-sect-auto-chen
-// @version      0.4.1
+// @version      0.5.0
 // @description  依資質與天賦替內門排名，自動補任執事／長老、派駐建築，分隊建議，自動派隊採集，自動招募外門。中文浮動面板，各功能可單獨開關，預設試跑。
 // @match        https://wcs-sect.jumo.workers.dev/client/*
 // @run-at       document-start
@@ -40,7 +40,7 @@
   var IDENTITY_NAME = { inner: '內門', personal: '親傳', true: '真傳' };
   var SEATS = { elder: [1, 5, 10, 15], deacon: [1, 3, 5, 7, 9, 12, 15, 18] };
   var ELDER_REALM = 4;
-  var STAFFABLE = { mine: '靈石礦', field: '採材場', garden: '藥圃', library: '藏經閣' };
+  var STAFFABLE = { mine: '靈石礦', field: '採材場', garden: '藥圃', library: '藏經閣', alchemy: '煉丹房', forge: '煉器坊' };
   var MAX_STAFF = 100;
   var EFF_SHORT = { study: '研習', insight: '感悟', garden: '藥圃', alchemy: '煉丹', receivedHeal: '受療', gather: '採集', hp: '生命', teaching: '傳功', forge: '煉器', atk: '攻擊', qi: '真氣', heal: '治療', pillXw: '丹藥修為', move: '移速', tripYield: '歷練收成', def: '防禦', movingDr: '移動減傷', tutor: '教徒', mine: '靈石礦', hit: '命中', eliteOutput: '對首領', evade: '閃避', attack: '普攻', controlResist: '抗控', cultivate: '修煉', debuffDurationReduce: '減負面', penetration: '穿透', shield: '護盾', field: '採材場', pupil: '隨師', qiRegen: '回氣', area: '範圍', escape: '免戰死', cooldown: '冷卻', grow: '育草', find: '寶箱', skill: '招式', crit: '暴擊', dr: '減傷', lifeSteal: '吸血' };
 
@@ -51,7 +51,7 @@
     officeReplace: false,
     jobOn: false,
     jobReplace: false,
-    jobOrder: ['mine', 'field', 'garden', 'library'],
+    jobOrder: ['mine', 'field', 'garden', 'library', 'alchemy', 'forge'],
     jobKeepIdle: 0,
     teamSuggest: true,
     autoFormOn: false,
@@ -65,6 +65,7 @@
     reservePct: 0.2,
     reserve: { stone: 5000, mat: 5000, herb: 3000 },
     recruitPerRound: 20,
+    recruitTeams: 1,
     recruitEscort: 5,
     w: { apt: 1, grade: 8, talent: 5, realm: 6, xwh: 0.02 },
     intervalMin: 90,
@@ -203,7 +204,9 @@
           why: '補任' + POST_NAME[post] + '：' + c.p.name + '（' + label + Logic.pct(c.t) + '，資質 ' + Logic.aptOf(c.p) + '，' + Logic.identityOf(c.p) + '）' });
       }
       if (cfg.officeReplace && cands.length) {
-        var low = byOffice(cur.filter(function (p) { return Logic.available(p, now); }), post, cfg.w).pop();
+        var hasPupil = {};
+        (home.named || []).forEach(function (p) { var mid = Logic.mentorIdOf(p); if (mid) hasPupil[mid] = 1; });
+        var low = byOffice(cur.filter(function (p) { return Logic.available(p, now) && !(post === 'elder' && hasPupil[p.id]); }), post, cfg.w).pop();
         var best = cands[0];
         if (low && best && (best.t > low.t + 0.05 || (Math.abs(best.t - low.t) <= 0.05 && low.s < best.s * 0.85))) {
           out.push({ type: 'appoint', args: { id: low.p.id, post: null, hall: null }, why: '卸任' + POST_NAME[post] + '：' + low.p.name });
@@ -216,8 +219,8 @@
   // 派駐：每種建築挑「該建築天賦」最高的閒置內門；已有內門駐守的建築，若閒置者天賦明顯較好（多 5% 以上）才換人（開關）
   Logic.realmBonus = function (p) { return Math.min(0.30, 0.03 + 0.01 * Math.max(0, (p.realm || 1) - 1)); };
   Logic.stationBonus = function (p, keys) { return Logic.fx(p, keys) + Logic.realmBonus(p) + ((p.post === 'elder' || p.post === 'deacon') ? 0.05 : 0); };
-  Logic.BUILD_KEYS = { mine: ['mine'], field: ['field'], garden: ['garden'], library: ['teaching'] };
-  Logic.BUILD_LABEL = { mine: '靈石礦天賦 ', field: '採材場天賦 ', garden: '藥圃天賦 ', library: '傳功天賦 ' };
+  Logic.BUILD_KEYS = { mine: ['mine'], field: ['field'], garden: ['garden'], library: ['teaching'], alchemy: ['alchemy'], forge: ['forge'] };
+  Logic.BUILD_LABEL = { mine: '靈石礦天賦 ', field: '採材場天賦 ', garden: '藥圃天賦 ', library: '傳功天賦 ', alchemy: '煉丹天賦 ', forge: '煉器天賦 ' };
   Logic.planJobs = function (home, cfg, now) {
     var out = [], site = (home.site && home.site.id) || 'home';
     var bs = (home.buildings || []).filter(function (b) { return STAFFABLE[b.kind] && !b.doneAt; });
@@ -351,6 +354,7 @@
     });
     (home.teams || []).forEach(function (t) {
       if (t.phase !== 'idle') return;               // 只派在宗內待命的隊（野外待命的不動）
+      if (t.mode === 'recruit') return;             // 招募隊不改派採集，避免打亂招募節奏
       if (!Logic.teamReady(t)) return;
       if (Logic.teamHurt(home, t, now)) { notes.push('隊伍 ' + (t.name || t.id) + ' 有重傷弟子，不派'); return; }
       var tgt = memo[t.id];
@@ -393,15 +397,23 @@
     var trips = home.outerTrips;
     var tripMax = 0;
     if (typeof trips === 'number') tripMax = trips;
-    else if (trips) { var sk = site.kind || site.type; tripMax = (sk && trips[sk]) || Math.min.apply(null, ['village','town','city'].map(function(k){return trips[k]||Infinity;}).filter(isFinite).concat([0])) || 0; if (tripMax === Infinity) tripMax = 0; }
-    if (tripMax > 0) n = Math.min(n, tripMax);
+    else if (trips) { var sk = site.kind || site.type; tripMax = (sk && trips[sk]) || Math.min.apply(null, ['village','town','city'].map(function(k){return trips[k]||Infinity;})); if (!isFinite(tripMax)) tripMax = 0; }
+    if (tripMax > 0) n = Math.min(n, tripMax * Math.max(1, cfg.recruitTeams | 0 || 1));
     n = Math.min(n, cfg.recruitPerRound || 20);
     if (n < 1) return { plan: [], notes: ['資源扣掉保留量後不夠再招外門（靈石 ' + Math.floor(res.stone) + '／仙材 ' + Math.floor(res.mat) + '／靈藥 ' + Math.floor(res.herb) + '）'] };
-    var idleTeam = (home.teams || []).filter(function (t) { return t.phase === 'idle' && Logic.teamReady(t); })[0];
-    var args = { from: 'home', x: site.x, y: site.y, region: site.region || (home.home && home.home.region), mode: 'recruit', count: n, manual: false };
-    if (idleTeam) args.teamId = idleTeam.id;
-    else { args.n = Math.min(cfg.recruitEscort || 5, 50); args.named = []; args.fleet = {}; } // 沒有閒置隊伍就臨時編外門護送【待驗證】
-    return { plan: [{ type: 'march', args: args, why: '外門招募 ' + n + ' 人 → 聚落 ' + site.x + ',' + site.y + '（花費 靈石' + 30 * n + ' 仙材' + 10 * n + ' 靈藥' + 10 * n + '）' }], notes: notes };
+    var idleTeams = (home.teams || []).filter(function (t) { return t.phase === 'idle' && Logic.teamReady(t); });
+    var maxTeams = Math.max(1, cfg.recruitTeams | 0 || 1);
+    var plan = [], left = n;
+    for (var ti = 0; ti < maxTeams && left > 0; ti++) {
+      var cnt = Math.min(left, tripMax > 0 ? tripMax : left);
+      var args = { from: 'home', x: site.x, y: site.y, region: site.region || (home.home && home.home.region), mode: 'recruit', count: cnt, manual: false };
+      if (idleTeams[ti]) args.teamId = idleTeams[ti].id;
+      else if (ti === 0) { args.n = Math.min(cfg.recruitEscort || 5, 50); args.named = []; args.fleet = {}; }
+      else break;
+      plan.push({ type: 'march', args: args, why: '外門招募 ' + cnt + ' 人 → 聚落 ' + site.x + ',' + site.y + '（花費 靈石' + 30 * cnt + ' 仙材' + 10 * cnt + ' 靈藥' + 10 * cnt + '）' });
+      left -= cnt;
+    }
+    return { plan: plan, notes: notes };
   };
 
   Logic.seasonScore = function (p) { var tg = 0; Logic.talentIds(p).forEach(function (id) { var t = TALENTS[id]; if (t) tg = Math.max(tg, { h: 0, x: 1, d: 2, t: 3, s: 5, i: 4 }[t[1]] || 0); }); return Logic.aptOf(p) + Logic.gradeIdx(p.grade) * 8 + tg * 5; };
@@ -414,7 +426,7 @@
       if (typeof v === 'object') { var ks = Object.keys(v); return '{' + ks.slice(0, 80).join(',') + (ks.length > 80 ? ',…' : '') + '}'; }
       return typeof v + ':' + String(v).slice(0, 40);
     }
-    var L = ['問長生宗門欄位診斷 v0.4（無帳密）'];
+    var L = ['問長生宗門欄位診斷 v0.5（無帳密）'];
     L.push('home 欄位: ' + shape(home, 0));
     ['nearSettle','outerRoom','outerTrips','res','stock','headcount','capacity','teamLimit','site','home'].forEach(function (k) { L.push(k + ' = ' + shape(home[k], 0) + (home[k] && typeof home[k] === 'object' ? ' ' + JSON.stringify(home[k]).slice(0, 200) : '')); });
     var named = home.named || [];
@@ -426,7 +438,10 @@
     L.push('有 mentor/mentorId/masterId 者: ' + named.filter(function(p){return Logic.mentorIdOf(p);}).map(function(p){return p.name+'->'+Logic.mentorIdOf(p);}).slice(0,10).join('、'));
     named.slice(0, 3).forEach(function (p) { L.push(p.name + ' talents=' + JSON.stringify(p.talents || p.talent || p.traits || p.affixes || null).slice(0, 200) + ' 解析出 ' + Logic.talentIds(p).length + ' 條，表內認得 ' + Logic.talentIds(p).filter(function(id){return TALENTS[id];}).length + ' 條'); });
     (home.teams || []).slice(0, 5).forEach(function (t) { L.push('team ' + shape(t, 0) + ' phase=' + t.phase + ' mode=' + t.mode + ' target=' + JSON.stringify(t.target || null)); });
-    (home.buildings || []).slice(0, 12).forEach(function (b) { L.push('building kind=' + b.kind + ' lvl=' + b.lvl + ' staff=' + b.staff + ' 欄位:' + shape(b, 0)); });
+    (home.buildings || []).slice(0, 12).forEach(function (b) { L.push('building kind=' + b.kind + ' lvl=' + b.lvl + ' staff=' + b.staff + ' autoStaff=' + JSON.stringify(b.autoStaff) + ' autoMax=' + JSON.stringify(b.autoMax) + ' 欄位:' + shape(b, 0)); });
+    ['pending','reports','auto','cand','gacha','tower','market','trades','captives','spirits','legacies','flags','population','taxCarts','camps','outings','subjects','vassal','defense'].forEach(function (k) {
+      if (home[k] != null) L.push(k + ' = ' + shape(home[k], 1).slice(0, 500));
+    });
     return L.join('\n');
   };
   if (typeof module !== 'undefined'  && module.exports) { module.exports = { Logic: Logic, DEFAULTS: DEFAULTS, TALENTS: TALENTS }; return; }
@@ -566,13 +581,13 @@
       '<div style="margin:4px 0">' + (sock ? '已借用遊戲連線' : '等待遊戲連線…') + '・' + (store ? '讀取遊戲資料' : (lastView ? '讀取連線資料' : '尚無資料')) + (outer ? '・' + outer : '') + '</div>' +
       tog('dryRun', '試跑（只列出，不真的做）') + tog('rankOn', '資質／天賦排名') +
       tog('officeOn', '自動補任執事／長老（只補空席，看天賦）') + tog('officeReplace', '　允許撤換明顯較差的現任者') +
-      tog('jobOn', '自動派內門駐守資源建築／藏經閣（看該建築天賦）') + tog('jobReplace', '　天賦明顯較好時換下駐守者') +
+      tog('jobOn', '自動派內門駐守資源建築／藏經閣／煉丹房／煉器坊（看該建築天賦）') + tog('jobReplace', '　天賦明顯較好時換下駐守者') +
       tog('teamSuggest', '分隊建議') + tog('autoFormOn', '自動依建議編隊（不派出）') +
       tog('dispatchOn', '自動派隊：回來的隊伍再去採集') +
       '<div>　採集座標（沒記錄時用）：<input data-t="x" type="number" value="' + (cfg.dispatchTarget && cfg.dispatchTarget.x != null ? cfg.dispatchTarget.x : '') + '" style="width:3.5em"> , <input data-t="y" type="number" value="' + (cfg.dispatchTarget && cfg.dispatchTarget.y != null ? cfg.dispatchTarget.y : '') + '" style="width:3.5em"></div>' +
       tog('recruitOuterOn', '自動招募外門到滿（保留資源）') +
       '<div>　保留比例 ' + num('reservePct', Math.round((cfg.reservePct || 0) * 100), '3em') + '%　至少保留 靈石' + num('reserve.stone', cfg.reserve.stone, '4em') + ' 仙材' + num('reserve.mat', cfg.reserve.mat, '4em') + ' 靈藥' + num('reserve.herb', cfg.reserve.herb, '4em') + '</div>' +
-      '<div>　每輪最多招 ' + num('recruitPerRound', cfg.recruitPerRound) + ' 人</div>' +
+      '<div>　每輪最多招 ' + num('recruitPerRound', cfg.recruitPerRound) + ' 人　同時招募隊伍 ' + num('recruitTeams', cfg.recruitTeams) + ' 隊</div>' +
       '<div style="border:1px solid #6a5;border-radius:6px;padding:6px;margin:6px 0"><b>自動編隊設定</b><br>' +
       '每隊內門弟子 ' + num('teamSize', cfg.teamSize, '4em') + ' 人<br>' +
       '每隊外門弟子 ' + num('formOuter', cfg.formOuter, '4em') + ' 人（0＝不帶外門，自己填想要的人數）<br>' +
@@ -598,7 +613,7 @@
     box.id = 'wcs-auto-panel';
     box.style.cssText = 'position:fixed;right:8px;top:60px;z-index:99999;width:420px;max-height:82vh;overflow:auto;background:rgba(20,24,28,.92);color:#eee;font:12px/1.5 sans-serif;padding:8px;border-radius:8px;border:1px solid #6a5;';
     box.innerHTML = '<style>#wcs-auto-panel input[type=number]{background:#1b2026!important;color:#fff!important;border:1px solid #7a8!important;border-radius:4px!important;font-size:12px!important;padding:2px 4px!important;height:auto!important;min-height:0!important;line-height:1.4!important}#wcs-auto-panel button{background:#2e4a2e!important;color:#fff!important;border:1px solid #8c8!important;border-radius:4px!important;font-size:12px!important;padding:3px 8px!important;height:auto!important;min-height:0!important;line-height:1.4!important;cursor:pointer}#wcs-auto-panel input[type=checkbox]{width:auto!important;height:auto!important;vertical-align:middle}#wcs-auto-panel table th,#wcs-auto-panel table td{color:#eee!important;white-space:nowrap;padding:1px 3px}</style>' +
-      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v0.4.1</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
+      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v0.5</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
     document.body.appendChild(box);
     box.querySelector('.wh').onclick = function () { cfg.panelOpen = !cfg.panelOpen; save(); this.lastChild.textContent = cfg.panelOpen ? '－' : '＋'; render(); };
     box.addEventListener('change', function (e) {
