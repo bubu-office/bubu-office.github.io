@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         問長生宗門・弟子資質天賦分隊助手
 // @namespace    wcs-sect-auto-chen
-// @version      0.6.1
+// @version      0.7.0
 // @description  依資質與天賦替內門排名，自動補任執事／長老、派駐建築，分隊建議，自動派隊採集，自動招募外門。中文浮動面板，各功能可單獨開關，預設試跑。
 // @match        https://wcs-sect.jumo.workers.dev/client/*
 // @run-at       document-start
@@ -62,6 +62,7 @@
     dispatchOn: false,
     dispatchTarget: null,
     recruitOuterOn: false,
+    councilOn: false,
     reservePct: 0.2,
     reserve: { stone: 5000, mat: 5000, herb: 3000 },
     recruitPerRound: 20,
@@ -433,6 +434,33 @@
     return { plan: plan, notes: notes };
   };
 
+  Logic.planCouncil = function (home) {
+    var list = (home.council && home.council.list) || [];
+    if (!list.length) return [];
+    var ev = list[0], opts = ev.opts || [];
+    if (!opts.length) return [];
+    var res = Logic.resources(home);
+    var scored = opts.map(function (o, i) {
+      var v = (o.xw || 0) * 0.5;
+      ['stone','mat','herb'].forEach(function (k) {
+        var d = (o.res && o.res[k]) || 0;
+        var w = res[k] < 3000 ? 2 : 1; // 缺的資源權重加倍，靈石常缺
+        v += d * w;
+      });
+      if (o.boon) v += 300;
+      return { i: i, v: v, o: o };
+    }).sort(function (a, b) { return b.v - a.v; });
+    var best = scored[0];
+    var desc = function (o) {
+      var parts = [];
+      ['stone','mat','herb'].forEach(function (k) { var d = (o.res && o.res[k]) || 0; if (d) parts.push(({stone:'靈石',mat:'仙材',herb:'靈藥'})[k] + (d > 0 ? '+' : '') + d); });
+      if (o.xw) parts.push('修為+' + o.xw);
+      if (o.boon) parts.push('增益 ' + o.boon);
+      return parts.join('、') || '無得失';
+    };
+    return [{ type: 'councilDecide', args: { id: ev.id, pick: best.i },
+      why: '議事裁決：選第 ' + (best.i + 1) + ' 案（' + desc(best.o) + '）' }];
+  };
   Logic.pendingRank = function (home) {
     return (home.pending || []).filter(function (p) { return !p.gone; }).map(function (p) {
       return { p: p, s: (p.apt || 0) + Logic.gradeIdx(p.grade) * 8 };
@@ -558,6 +586,7 @@
       }
       if (cfg.dispatchOn) { var d = Logic.planDispatch(h, cfg, now(), memo); plan = plan.concat(d.plan); planNotes = planNotes.concat(d.notes); }
       if (cfg.recruitOuterOn) { var rr = Logic.planRecruitOuter(h, cfg); plan = plan.concat(rr.plan); planNotes = planNotes.concat(rr.notes); }
+      if (cfg.councilOn) plan = plan.concat(Logic.planCouncil(h));
       teamPlan = cfg.teamSuggest ? Logic.suggestTeams(h, cfg, now()) : [];
       lastPlan = plan.slice(0, cfg.maxCmdsPerRound);
       render();
@@ -611,7 +640,7 @@
       tog('teamSuggest', '分隊建議') + tog('autoFormOn', '自動依建議編隊（不派出）') +
       tog('dispatchOn', '自動派隊：回來的隊伍再去採集') +
       '<div>　採集座標（沒記錄時用）：<input data-t="x" type="number" value="' + (cfg.dispatchTarget && cfg.dispatchTarget.x != null ? cfg.dispatchTarget.x : '') + '" style="width:3.5em"> , <input data-t="y" type="number" value="' + (cfg.dispatchTarget && cfg.dispatchTarget.y != null ? cfg.dispatchTarget.y : '') + '" style="width:3.5em"></div>' +
-      tog('recruitOuterOn', '自動招募外門到滿（保留資源）') +
+      tog('recruitOuterOn', '自動招募外門到滿（保留資源）') + tog('councilOn', '議事自動裁決（挑收益最高、缺的資源權重加倍）') +
       '<div>　保留比例 ' + num('reservePct', Math.round((cfg.reservePct || 0) * 100), '3em') + '%　至少保留 靈石' + num('reserve.stone', cfg.reserve.stone, '4em') + ' 仙材' + num('reserve.mat', cfg.reserve.mat, '4em') + ' 靈藥' + num('reserve.herb', cfg.reserve.herb, '4em') + '</div>' +
       '<div>　每輪最多招 ' + num('recruitPerRound', cfg.recruitPerRound) + ' 人　同時招募隊伍 ' + num('recruitTeams', cfg.recruitTeams) + ' 隊</div>' +
       '<div style="border:1px solid #6a5;border-radius:6px;padding:6px;margin:6px 0"><b>自動編隊設定</b><br>' +
@@ -655,7 +684,7 @@
     box.id = 'wcs-auto-panel';
     box.style.cssText = 'position:fixed;right:8px;top:60px;z-index:99999;width:420px;max-height:82vh;overflow:auto;background:rgba(20,24,28,.92);color:#eee;font:12px/1.5 sans-serif;padding:8px;border-radius:8px;border:1px solid #6a5;';
     box.innerHTML = '<style>#wcs-auto-panel input[type=number]{background:#1b2026!important;color:#fff!important;border:1px solid #7a8!important;border-radius:4px!important;font-size:12px!important;padding:2px 4px!important;height:auto!important;min-height:0!important;line-height:1.4!important}#wcs-auto-panel button{background:#2e4a2e!important;color:#fff!important;border:1px solid #8c8!important;border-radius:4px!important;font-size:12px!important;padding:3px 8px!important;height:auto!important;min-height:0!important;line-height:1.4!important;cursor:pointer}#wcs-auto-panel input[type=checkbox]{width:auto!important;height:auto!important;vertical-align:middle}#wcs-auto-panel table th,#wcs-auto-panel table td{color:#eee!important;white-space:nowrap;padding:1px 3px}</style>' +
-      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v0.6.1</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
+      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v0.7</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
     document.body.appendChild(box);
     box.querySelector('.wh').onclick = function () { cfg.panelOpen = !cfg.panelOpen; save(); this.lastChild.textContent = cfg.panelOpen ? '－' : '＋'; render(); };
     box.addEventListener('change', function (e) {
