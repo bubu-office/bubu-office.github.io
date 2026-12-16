@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         問長生宗門・弟子資質天賦分隊助手
 // @namespace    wcs-sect-auto-chen
-// @version      0.7.2
+// @version      0.7.3
 // @description  依資質與天賦替內門排名，自動補任執事／長老、派駐建築，分隊建議，自動派隊採集，自動招募外門。中文浮動面板，各功能可單獨開關，預設試跑。
 // @match        https://wcs-sect.jumo.workers.dev/client/*
 // @run-at       document-start
@@ -461,6 +461,17 @@
     return [{ type: 'councilDecide', args: { id: ev.id, pick: best.i },
       why: '議事裁決：選第 ' + (best.i + 1) + ' 案（' + desc(best.o) + '）' }];
   };
+  Logic.outerIdle = function (home) {
+    var total = home.headcount ? home.headcount.unnamed : 0;
+    var staff = (home.buildings || []).reduce(function (a, b) { return a + (b.staff || 0); }, 0);
+    var inTeams = (home.teams || []).reduce(function (a, t) {
+      var u = t.unnamed;
+      if (typeof u === 'number') return a + u;
+      if (u && typeof u === 'object') return a + Object.keys(u).reduce(function (x, k) { return x + (typeof u[k] === 'number' ? u[k] : 0); }, 0);
+      return a;
+    }, 0);
+    return { total: total, staff: staff, inTeams: inTeams, idle: Math.max(0, total - staff - inTeams) };
+  };
   Logic.pendingRank = function (home) {
     return (home.pending || []).filter(function (p) { return !p.gone; }).map(function (p) {
       return { p: p, s: (p.apt || 0) + Logic.gradeIdx(p.grade) * 8 };
@@ -631,7 +642,7 @@
     }
     var tp = teamPlan.map(function (t, i) { return '<div>第' + (i + 1) + '隊（估戰力 ' + t.power + '）：' + esc(t.names.join('、')) + '<br><small>' + esc(t.note) + '</small> <button data-team="' + i + '">照此編隊</button></div>'; }).join('');
     var outer = '';
-    if (h && h.headcount && h.capacity) outer = '外門 ' + h.headcount.unnamed + '／' + h.capacity.unnamed;
+    if (h && h.headcount && h.capacity) { var oi = Logic.outerIdle(h); outer = '外門 ' + h.headcount.unnamed + '／' + h.capacity.unnamed + '（閒置 ' + oi.idle + '・駐守 ' + oi.staff + '・隊伍中 ' + oi.inTeams + '）'; }
     box.querySelector('.wb').innerHTML = !cfg.panelOpen ? '' :
       '<div style="margin:4px 0">' + (sock ? '已借用遊戲連線' : '等待遊戲連線…') + '・' + (store ? '讀取遊戲資料' : (lastView ? '讀取連線資料' : '尚無資料')) + (outer ? '・' + outer : '') + '</div>' +
       tog('dryRun', '試跑（只列出，不真的做）') + tog('rankOn', '資質／天賦排名') +
@@ -684,7 +695,7 @@
     box.id = 'wcs-auto-panel';
     box.style.cssText = 'position:fixed;right:8px;top:60px;z-index:99999;width:420px;max-height:82vh;overflow:auto;background:rgba(20,24,28,.92);color:#eee;font:12px/1.5 sans-serif;padding:8px;border-radius:8px;border:1px solid #6a5;';
     box.innerHTML = '<style>#wcs-auto-panel input[type=number]{background:#1b2026!important;color:#fff!important;border:1px solid #7a8!important;border-radius:4px!important;font-size:12px!important;padding:2px 4px!important;height:auto!important;min-height:0!important;line-height:1.4!important}#wcs-auto-panel button{background:#2e4a2e!important;color:#fff!important;border:1px solid #8c8!important;border-radius:4px!important;font-size:12px!important;padding:3px 8px!important;height:auto!important;min-height:0!important;line-height:1.4!important;cursor:pointer}#wcs-auto-panel input[type=checkbox]{width:auto!important;height:auto!important;vertical-align:middle}#wcs-auto-panel table th,#wcs-auto-panel table td{color:#eee!important;white-space:nowrap;padding:1px 3px}</style>' +
-      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v0.7.2</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
+      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v0.7.3</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
     document.body.appendChild(box);
     box.querySelector('.wh').onclick = function () { cfg.panelOpen = !cfg.panelOpen; save(); this.lastChild.textContent = cfg.panelOpen ? '－' : '＋'; render(); };
     box.addEventListener('change', function (e) {
