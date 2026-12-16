@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         問長生宗門・弟子資質天賦分隊助手
 // @namespace    wcs-sect-auto-chen
-// @version      0.5.0
+// @version      0.5.1
 // @description  依資質與天賦替內門排名，自動補任執事／長老、派駐建築，分隊建議，自動派隊採集，自動招募外門。中文浮動面板，各功能可單獨開關，預設試跑。
 // @match        https://wcs-sect.jumo.workers.dev/client/*
 // @run-at       document-start
@@ -272,6 +272,18 @@
     var f = Logic.talentFx(p), c = 0;
     COMBAT_KEYS.forEach(function (k) { c += f[k] || 0; });
     return { combat: c, gather: (f.gather || 0) + (f.tripYield || 0) + 0.05 * (f.find || 0), escape: f.escape || 0 };
+  };
+  Logic.teamPoolInfo = function (home, now) {
+    var inTeam = Logic.teamSet(home), info = { total: 0, pool: 0, inTeam: 0, job: 0, away: 0, hero: 0 };
+    (home.named || []).forEach(function (p) {
+      info.total++;
+      if (p.hero) info.hero++;
+      else if (inTeam[p.id]) info.inTeam++;
+      else if (p.job) info.job++;
+      else if (!Logic.available(p, now) || Logic.mentorAway(home, p)) info.away++;
+      else info.pool++;
+    });
+    return info;
   };
   Logic.suggestTeams = function (home, cfg, now) {
     var inTeam = Logic.teamSet(home);
@@ -598,7 +610,13 @@
       (h && h.named ? '<div style="margin-top:4px"><b>季末留任參考</b>（只看資質/品級/天賦，不看境界）：' + esc(Logic.seasonRank(h).slice(0, 20).map(function (x) { return x.p.name; }).join('、')) + '</div>' : '') +
       (lastPlan.length ? '<div style="margin-top:4px"><b>本輪計畫</b><br>' + lastPlan.map(function (c) { return esc(c.why); }).join('<br>') + '</div>' : '') +
       (planNotes.length ? '<div style="opacity:.8">' + planNotes.map(esc).join('<br>') + '</div>' : '') +
-      (tp ? '<div style="margin-top:4px"><b>分隊建議</b>' + tp + '</div>' : '') +
+      (cfg.teamSuggest ? '<div style="margin-top:4px"><b>分隊建議</b>' + (tp || (function () {
+        if (!h || !h.named) return '<div>還沒讀到宗門資料，等連線後自動顯示。</div>';
+        var info = Logic.teamPoolInfo(h, Date.now());
+        return '<div>目前組不出一隊：可編隊內門 ' + info.pool + ' 人，每隊需要 ' + Math.max(1, cfg.teamSize | 0) + ' 人' +
+          '（內門共 ' + info.total + '：已編隊 ' + info.inTeam + '、駐守 ' + info.job + '、外出/重傷 ' + info.away + '、掌門 ' + info.hero + '）。' +
+          (info.pool > 0 ? '把每隊內門人數調到 ' + info.pool + ' 以下就會顯示建議。' : '要先召回隊伍或解除駐守，才有人可編。') + '</div>';
+      })()) + '</div>' : '') +
       (rows ? '<div style="max-height:260px;overflow:auto;margin-top:4px"><table style="border-collapse:collapse;font-size:11px"><tr><th>#</th><th>名字</th><th>身分</th><th>品</th><th>資質</th><th>境界</th><th>職務</th><th>狀態</th><th>主要天賦</th><th>分數</th></tr>' + rows + '</table></div>' : '') +
       '<div style="max-height:100px;overflow:auto;margin-top:4px;opacity:.8">' + log.map(esc).join('<br>') + '</div>';
   }
@@ -613,7 +631,7 @@
     box.id = 'wcs-auto-panel';
     box.style.cssText = 'position:fixed;right:8px;top:60px;z-index:99999;width:420px;max-height:82vh;overflow:auto;background:rgba(20,24,28,.92);color:#eee;font:12px/1.5 sans-serif;padding:8px;border-radius:8px;border:1px solid #6a5;';
     box.innerHTML = '<style>#wcs-auto-panel input[type=number]{background:#1b2026!important;color:#fff!important;border:1px solid #7a8!important;border-radius:4px!important;font-size:12px!important;padding:2px 4px!important;height:auto!important;min-height:0!important;line-height:1.4!important}#wcs-auto-panel button{background:#2e4a2e!important;color:#fff!important;border:1px solid #8c8!important;border-radius:4px!important;font-size:12px!important;padding:3px 8px!important;height:auto!important;min-height:0!important;line-height:1.4!important;cursor:pointer}#wcs-auto-panel input[type=checkbox]{width:auto!important;height:auto!important;vertical-align:middle}#wcs-auto-panel table th,#wcs-auto-panel table td{color:#eee!important;white-space:nowrap;padding:1px 3px}</style>' +
-      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v0.5</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
+      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v0.5.1</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
     document.body.appendChild(box);
     box.querySelector('.wh').onclick = function () { cfg.panelOpen = !cfg.panelOpen; save(); this.lastChild.textContent = cfg.panelOpen ? '－' : '＋'; render(); };
     box.addEventListener('change', function (e) {
