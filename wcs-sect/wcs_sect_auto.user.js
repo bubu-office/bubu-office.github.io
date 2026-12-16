@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         問長生宗門・弟子資質天賦分隊助手
 // @namespace    wcs-sect-auto-chen
-// @version      1.0.0
+// @version      1.0.1
 // @description  依資質與天賦替內門排名，自動補任執事／長老、派駐建築，分隊建議，自動派隊採集，自動招募外門。中文浮動面板，各功能可單獨開關，預設試跑。
 // @match        https://wcs-sect.jumo.workers.dev/client/*
 // @run-at       document-start
@@ -422,7 +422,11 @@
     if (tripMax > 0) n = Math.min(n, tripMax * Math.max(1, cfg.recruitTeams | 0 || 1));
     n = Math.min(n, cfg.recruitPerRound || 20);
     if (n < 1) return { plan: [], notes: ['資源扣掉保留量後不夠再招外門（靈石 ' + Math.floor(res.stone) + '／仙材 ' + Math.floor(res.mat) + '／靈藥 ' + Math.floor(res.herb) + '）'] };
-    var idleTeams = (home.teams || []).filter(function (t) { return t.phase === 'idle' && Logic.teamReady(t); });
+    var idleTeams = (home.teams || []).filter(function (t) { return t.phase === 'idle' && Logic.teamReady(t); })
+      .sort(function (a, b) {
+        var score = function (t) { return (t.mode === 'recruit' ? 0 : 2) + ((t.named && t.named.length) ? 1 : 0); };
+        return score(a) - score(b);
+      }); // 優先招募隊，其次全外門隊，最後才用有內門的隊
     var maxTeams = Math.max(1, cfg.recruitTeams | 0 || 1);
     var plan = [], left = n;
     for (var ti = 0; ti < maxTeams && left > 0; ti++) {
@@ -746,7 +750,7 @@
     box.id = 'wcs-auto-panel';
     box.style.cssText = 'position:fixed;right:8px;top:60px;z-index:99999;width:420px;max-height:82vh;overflow:auto;background:rgba(20,24,28,.92);color:#eee;font:12px/1.5 sans-serif;padding:8px;border-radius:8px;border:1px solid #6a5;';
     box.innerHTML = '<style>#wcs-auto-panel input[type=number]{background:#1b2026!important;color:#fff!important;border:1px solid #7a8!important;border-radius:4px!important;font-size:12px!important;padding:2px 4px!important;height:auto!important;min-height:0!important;line-height:1.4!important}#wcs-auto-panel button{background:#2e4a2e!important;color:#fff!important;border:1px solid #8c8!important;border-radius:4px!important;font-size:12px!important;padding:3px 8px!important;height:auto!important;min-height:0!important;line-height:1.4!important;cursor:pointer}#wcs-auto-panel input[type=checkbox]{width:auto!important;height:auto!important;vertical-align:middle}#wcs-auto-panel table th,#wcs-auto-panel table td{color:#eee!important;white-space:nowrap;padding:1px 3px}</style>' +
-      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v1.0</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
+      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v1.0.1</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
     document.body.appendChild(box);
     box.querySelector('.wh').onclick = function () { cfg.panelOpen = !cfg.panelOpen; save(); this.lastChild.textContent = cfg.panelOpen ? '－' : '＋'; render(); };
     box.addEventListener('change', function (e) {
