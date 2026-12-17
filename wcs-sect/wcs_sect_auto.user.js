@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         問長生宗門・弟子資質天賦分隊助手
 // @namespace    wcs-sect-auto-chen
-// @version      1.4.2
+// @version      1.4.3
 // @description  依資質與天賦替內門排名，自動補任執事／長老、派駐建築，分隊建議，自動派隊採集，自動招募外門。中文浮動面板，各功能可單獨開關，預設試跑。
 // @match        https://wcs-sect.jumo.workers.dev/client/*
 // @run-at       document-start
@@ -70,6 +70,7 @@
     towerOuter: 100,
     breakOn: false,
     breakAptMin: 60,
+    breakOuterOn: false,
     rebirthOn: false,
     rebirthApt: 60,
     dismissOn: false,
@@ -505,14 +506,18 @@
     var plan = [], notes = [];
     var res = Logic.resources(home);
     var room = home.outerRoom || 0;
-    if (room > 0 && res.stone < room * 30) { notes.push('自動突破暫停：靈石 ' + Math.floor(res.stone) + ' 不夠招滿外門（還差 ' + room + ' 人需 ' + room * 30 + '），先招人採石'); return { plan: [], notes: notes }; }
-    var off = (home.named || []).filter(function (p) { return p.autoBreak === false && Logic.aptOf(p) >= (cfg.breakAptMin || 0); });
+    var stoneShort = room > 0 && res.stone < room * 30; if (stoneShort) notes.push('內門自動突破暫停：靈石 ' + Math.floor(res.stone) + ' 不夠招滿外門（還差 ' + room + ' 人需 ' + room * 30 + '），先招人採石');
+    var off = stoneShort ? [] : (home.named || []).filter(function (p) { return p.autoBreak === false && Logic.aptOf(p) >= (cfg.breakAptMin || 0); });
     if (off.length) plan.push({ type: 'namedAutoBreak', args: { ids: off.map(function (p) { return p.id; }), on: true, withLocked: true }, why: '開啟內門自動突破 ' + off.length + ' 人（資質' + (cfg.breakAptMin || 0) + '以上）' });
     var ab = home.autoBreak || {};
-    for (var r = 1; r <= 19; r++) if (!ab[r] && !ab[String(r)]) plan.push({ type: 'setAutoBreak', args: { r: r, on: true }, why: '開啟外門自動突破（' + (REALM_NAME[r - 1] || r) + '境）' });
+    for (var r = 1; r <= 19; r++) {
+      var on = !!(ab[r] || ab[String(r)]);
+      if (cfg.breakOuterOn && !on) plan.push({ type: 'setAutoBreak', args: { r: r, on: true }, why: '開啟外門自動突破（' + (REALM_NAME[r - 1] || r) + '境）' });
+      if (!cfg.breakOuterOn && on) plan.push({ type: 'setAutoBreak', args: { r: r, on: false }, why: '關閉外門自動突破（' + (REALM_NAME[r - 1] || r) + '境）止血' });
+    }
     var wait = (home.named || []).filter(function (p) { return p.realm === 12 && !p.ascended && (p.xw || 0) >= 21000; });
     if (wait.length) notes.push('待飛升：' + wait.map(function (p) { return p.name; }).join('、') + '（渡劫圓滿，飛升要人工應戰，敗了燒石28800/材14400/藥14400，腳本不自動打）');
-    return { plan: plan.slice(0, 4), notes: notes };
+    return { plan: plan.slice(0, 20), notes: notes };
   };
   Logic.talentValue = function (id) {
     var t = TALENTS[id]; if (!t) return 0;
@@ -880,7 +885,7 @@
       tog('teamSuggest', '分隊建議') + tog('autoFormOn', '自動依建議編隊（不派出）') +
       tog('dispatchOn', '自動派隊：回來的隊伍再去採集') +
       '<div>　採集座標（沒記錄時用）：<input data-t="x" type="number" value="' + (cfg.dispatchTarget && cfg.dispatchTarget.x != null ? cfg.dispatchTarget.x : '') + '" style="width:3.5em"> , <input data-t="y" type="number" value="' + (cfg.dispatchTarget && cfg.dispatchTarget.y != null ? cfg.dispatchTarget.y : '') + '" style="width:3.5em"></div>' +
-      tog('recruitOuterOn', '自動招募外門到滿（保留資源）') + tog('councilOn', '議事自動裁決（挑收益最高、缺的資源權重加倍）') + tog('craftOn', '產線自動主理＋人手＋丹房續煉療傷丹（外門未滿且靈藥不足招募時不續煉）') + tog('exploreOn', '自動探索地圖（閒置全外門隊往未探索邊緣）') + tog('towerOn', '自動爬鎮妖塔（最強內門＋外門逐層打，打輸停下）') + tog('breakOn', '自動突破（內門依資質篩選＋外門逐境；飛升只提醒）') + '<div>　自動突破資質門檻 ' + num('breakAptMin', cfg.breakAptMin) + ' 分以上</div>' + tog('rebirthOn', '輪迴守護（預選鎖定最佳天賦＋自動用令）') + '<div>　自動用令資質門檻 ' + num('rebirthApt', cfg.rebirthApt) + ' 分以上</div>' + tog('dismissOn', '只留神仙天地（遣散玄品以下內門，不可復原）') + '<div>　爬塔內門 ' + num('towerInner', cfg.towerInner) + ' 人　外門 ' + num('towerOuter', cfg.towerOuter) + ' 人</div>' +  '<div>　探索範圍 ' + num('exploreRange', cfg.exploreRange, '4.5em') + ' 格　深入未知 ' + num('exploreDepth', cfg.exploreDepth, '4.5em') + ' 格　同時探索 ' + num('exploreTeams', cfg.exploreTeams, '4.5em') + ' 隊</div>' + '<div>　每批數量 ' + num('craftQty', cfg.craftQty) + '　每線人手 ' + num('lineStaff', cfg.lineStaff) + ' 人</div>' +
+      tog('recruitOuterOn', '自動招募外門到滿（保留資源）') + tog('councilOn', '議事自動裁決（挑收益最高、缺的資源權重加倍）') + tog('craftOn', '產線自動主理＋人手＋丹房續煉療傷丹（外門未滿且靈藥不足招募時不續煉）') + tog('exploreOn', '自動探索地圖（閒置全外門隊往未探索邊緣）') + tog('towerOn', '自動爬鎮妖塔（最強內門＋外門逐層打，打輸停下）') + tog('breakOn', '內門自動突破（依資質篩選；飛升只提醒）') + tog('breakOuterOn', '外門自動突破（逐境全開，會燒資源）') + '<div>　自動突破資質門檻 ' + num('breakAptMin', cfg.breakAptMin) + ' 分以上</div>' + tog('rebirthOn', '輪迴守護（預選鎖定最佳天賦＋自動用令）') + '<div>　自動用令資質門檻 ' + num('rebirthApt', cfg.rebirthApt) + ' 分以上</div>' + tog('dismissOn', '只留神仙天地（遣散玄品以下內門，不可復原）') + '<div>　爬塔內門 ' + num('towerInner', cfg.towerInner) + ' 人　外門 ' + num('towerOuter', cfg.towerOuter) + ' 人</div>' +  '<div>　探索範圍 ' + num('exploreRange', cfg.exploreRange, '4.5em') + ' 格　深入未知 ' + num('exploreDepth', cfg.exploreDepth, '4.5em') + ' 格　同時探索 ' + num('exploreTeams', cfg.exploreTeams, '4.5em') + ' 隊</div>' + '<div>　每批數量 ' + num('craftQty', cfg.craftQty) + '　每線人手 ' + num('lineStaff', cfg.lineStaff) + ' 人</div>' +
       '<div>　保留比例 ' + num('reservePct', Math.round((cfg.reservePct || 0) * 100), '3em') + '%　至少保留 靈石' + num('reserve.stone', cfg.reserve.stone, '4em') + ' 仙材' + num('reserve.mat', cfg.reserve.mat, '4em') + ' 靈藥' + num('reserve.herb', cfg.reserve.herb, '4em') + '</div>' +
        '<div>　每輪最多招 ' + num('recruitPerRound', cfg.recruitPerRound) + ' 人　同時招募隊伍 ' + num('recruitTeams', cfg.recruitTeams) + ' 隊　護送外門 ' + num('recruitEscort', cfg.recruitEscort) + ' 人</div>' +
       '<div style="border:1px solid #6a5;border-radius:6px;padding:6px;margin:6px 0"><b>自動編隊設定</b><br>' +
@@ -924,7 +929,7 @@
     box.id = 'wcs-auto-panel';
     box.style.cssText = 'position:fixed;right:8px;top:60px;z-index:99999;width:420px;max-height:82vh;overflow:auto;background:rgba(20,24,28,.92);color:#eee;font:12px/1.5 sans-serif;padding:8px;border-radius:8px;border:1px solid #6a5;';
     box.innerHTML = '<style>#wcs-auto-panel input[type=number]{background:#1b2026!important;color:#fff!important;border:1px solid #7a8!important;border-radius:4px!important;font-size:12px!important;padding:2px 4px!important;height:auto!important;min-height:0!important;line-height:1.4!important}#wcs-auto-panel button{background:#2e4a2e!important;color:#fff!important;border:1px solid #8c8!important;border-radius:4px!important;font-size:12px!important;padding:3px 8px!important;height:auto!important;min-height:0!important;line-height:1.4!important;cursor:pointer}#wcs-auto-panel input[type=checkbox]{width:auto!important;height:auto!important;vertical-align:middle}#wcs-auto-panel table th,#wcs-auto-panel table td{color:#eee!important;white-space:nowrap;padding:1px 3px}</style>' +
-      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v1.4.2</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
+      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v1.4.3</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
     document.body.appendChild(box);
     try { var pp = JSON.parse(localStorage.getItem('wcsAuto.panelPos') || 'null'); if (pp && pp.x != null) { box.style.right = 'auto'; box.style.left = Math.max(0, Math.min(window.innerWidth - 60, pp.x)) + 'px'; box.style.top = Math.max(0, Math.min(window.innerHeight - 40, pp.y)) + 'px'; } } catch (e) {}
     var wh = box.querySelector('.wh'), drag = null;
