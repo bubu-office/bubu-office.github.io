@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         問長生宗門・弟子資質天賦分隊助手
 // @namespace    wcs-sect-auto-chen
-// @version      1.4.16
+// @version      1.4.17
 // @description  依資質與天賦替內門排名，自動補任執事／長老、派駐建築，分隊建議，自動派隊採集，自動招募外門。中文浮動面板，各功能可單獨開關，預設試跑。
 // @match        https://wcs-sect.jumo.workers.dev/client/*
 // @run-at       document-start
@@ -543,7 +543,7 @@
     }).sort(function (a, b) { return (prio[a.kind] - prio[b.kind]) || (a.lvl - b.lvl); });
     if (cand.length && res.stone > (keep.stone || 0) + 2000) {
       var queued = bs.reduce(function (a, b) { return a + ((b.up ? 1 : 0) + ((b.plans && b.plans.length) || 0)); }, 0);
-      var slots = Math.max(0, 5 - queued);
+      var slots = Math.max(0, 9 - queued);
       var plan = cand.slice(0, slots).map(function (b) { return { type: 'upgrade', args: { b: b.id }, why: '升級建築 ' + b.kind + ' ' + b.lvl + '→' + (b.lvl + 1) + '（跟隨主殿 ' + hallTarget + ' 級）' }; });
       return { plan: plan, notes: queued ? ['營造佇列已有 ' + queued + ' 項'] : [] };
     }
@@ -559,7 +559,7 @@
     var tech = home.tech || {};
     var jobs = home.researchJobs || [];
     var busyIds = {}; jobs.forEach(function (j) { busyIds[j.id] = 1; });
-    var slots = Math.max(0, 5 - jobs.length);
+    var slots = Math.max(0, 9 - jobs.length);
     var order = [];
     var branches = ['ys', 'yz', 'zw', 'cg', 'xx', 'gj', 'zz', 'ww'];
     for (var tier = 0; tier < 3; tier++) for (var item = 1; item <= 10; item++) branches.forEach(function (br) { order.push(br + item + '_' + tier); });
@@ -695,7 +695,7 @@
     });
     return out;
   };
-  // 煉器制式裝（v1.4.16）：只產內門穿得上的 g_weapon/g_robe/g_charm（w/a/f 武裝是外門的，內門穿不上，不產）。
+  // 煉器制式裝（v1.4.17）：只產內門穿得上的 g_weapon/g_robe/g_charm（w/a/f 武裝是外門的，內門穿不上，不產）。
   // 品級跟境界走（段門檻 1/5/8/10/14 境），武器＞法衣＞護符，精製裝 e: 視為足夠不覆蓋。
   // 獨立開關預設關；下單前算最壞消耗（地區倍率保守乘入），扣掉庫存與佇列未產出量，資源低於保留線不下單。
   Logic.planForge = function (home, cfg, now) {
@@ -865,7 +865,7 @@
       if (typeof v === 'object') { var ks = Object.keys(v); return '{' + ks.slice(0, 80).join(',') + (ks.length > 80 ? ',…' : '') + '}'; }
       return typeof v + ':' + String(v).slice(0, 40);
     }
-    var L = ['問長生宗門欄位診斷 v1.4.16（無帳密）'];
+    var L = ['問長生宗門欄位診斷 v1.4.17（無帳密）'];
     L.push('home 欄位: ' + shape(home, 0));
     ['nearSettle','outerRoom','outerTrips','res','stock','headcount','capacity','teamLimit','site','home'].forEach(function (k) { L.push(k + ' = ' + shape(home[k], 0) + (home[k] && typeof home[k] === 'object' ? ' ' + JSON.stringify(home[k]).slice(0, 200) : '')); });
     var named = home.named || [];
@@ -1143,7 +1143,7 @@
     box.id = 'wcs-auto-panel';
     box.style.cssText = 'position:fixed;right:8px;top:60px;z-index:99999;width:420px;max-height:82vh;overflow:auto;background:rgba(20,24,28,.92);color:#eee;font:12px/1.5 sans-serif;padding:8px;border-radius:8px;border:1px solid #6a5;';
     box.innerHTML = '<style>#wcs-auto-panel input[type=number]{background:#1b2026!important;color:#fff!important;border:1px solid #7a8!important;border-radius:4px!important;font-size:12px!important;padding:2px 4px!important;height:auto!important;min-height:0!important;line-height:1.4!important}#wcs-auto-panel button{background:#2e4a2e!important;color:#fff!important;border:1px solid #8c8!important;border-radius:4px!important;font-size:12px!important;padding:3px 8px!important;height:auto!important;min-height:0!important;line-height:1.4!important;cursor:pointer}#wcs-auto-panel input[type=checkbox]{width:auto!important;height:auto!important;vertical-align:middle}#wcs-auto-panel table th,#wcs-auto-panel table td{color:#eee!important;white-space:nowrap;padding:1px 3px}</style>' +
-      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v1.4.16</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
+      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v1.4.17</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
     document.body.appendChild(box);
     try { var pp = JSON.parse(localStorage.getItem('wcsAuto.panelPos') || 'null'); if (pp && pp.x != null) { box.style.right = 'auto'; box.style.left = Math.max(0, Math.min(window.innerWidth - 60, pp.x)) + 'px'; box.style.top = Math.max(0, Math.min(window.innerHeight - 40, pp.y)) + 'px'; } } catch (e) {}
     var wh = box.querySelector('.wh'), drag = null;
