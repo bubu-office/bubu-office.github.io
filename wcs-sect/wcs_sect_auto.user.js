@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         問長生宗門・弟子資質天賦分隊助手
 // @namespace    wcs-sect-auto-chen
-// @version      1.4.13
+// @version      1.4.14
 // @description  依資質與天賦替內門排名，自動補任執事／長老、派駐建築，分隊建議，自動派隊採集，自動招募外門。中文浮動面板，各功能可單獨開關，預設試跑。
 // @match        https://wcs-sect.jumo.workers.dev/client/*
 // @run-at       document-start
@@ -559,7 +559,10 @@
     var tech = home.tech || {};
     var jobs = home.researchJobs || [];
     if (jobs.length) return { plan: [], notes: ['科技研究中：' + jobs.map(function (j) { return j.id; }).join('、')] };
-    var order = ['ys1_0', 'open:build2', 'open:lab2', 'open:team1', 'zw1_0', 'ys1_1', 'open:build3', 'open:lab3', 'open:team2', 'zw1_1', 'ys1_2', 'open:build4', 'open:lab4', 'open:team3', 'zw1_2'];
+    var order = [];
+    var branches = ['ys', 'yz', 'zw', 'cg', 'xx', 'gj', 'zz', 'ww'];
+    for (var tier = 0; tier < 3; tier++) for (var item = 1; item <= 10; item++) branches.forEach(function (br) { order.push(br + item + '_' + tier); });
+    ['open:build2','open:lab2','open:team1','open:build3','open:lab3','open:team2','open:build4','open:lab4','open:team3','open:build5','open:lab5','open:team4'].forEach(function (o, i) { order.splice(i * 8, 0, o); });
     for (var i = 0; i < order.length; i++) {
       if (!tech[order[i]]) return { plan: [{ type: 'research', args: { b: lib.id, id: order[i] }, why: '研究科技 ' + order[i] }], notes: [] };
     }
@@ -689,7 +692,7 @@
     });
     return out;
   };
-  // 煉器制式裝（v1.4.13）：只產內門穿得上的 g_weapon/g_robe/g_charm（w/a/f 武裝是外門的，內門穿不上，不產）。
+  // 煉器制式裝（v1.4.14）：只產內門穿得上的 g_weapon/g_robe/g_charm（w/a/f 武裝是外門的，內門穿不上，不產）。
   // 品級跟境界走（段門檻 1/5/8/10/14 境），武器＞法衣＞護符，精製裝 e: 視為足夠不覆蓋。
   // 獨立開關預設關；下單前算最壞消耗（地區倍率保守乘入），扣掉庫存與佇列未產出量，資源低於保留線不下單。
   Logic.planForge = function (home, cfg, now) {
@@ -859,7 +862,7 @@
       if (typeof v === 'object') { var ks = Object.keys(v); return '{' + ks.slice(0, 80).join(',') + (ks.length > 80 ? ',…' : '') + '}'; }
       return typeof v + ':' + String(v).slice(0, 40);
     }
-    var L = ['問長生宗門欄位診斷 v1.4.13（無帳密）'];
+    var L = ['問長生宗門欄位診斷 v1.4.14（無帳密）'];
     L.push('home 欄位: ' + shape(home, 0));
     ['nearSettle','outerRoom','outerTrips','res','stock','headcount','capacity','teamLimit','site','home'].forEach(function (k) { L.push(k + ' = ' + shape(home[k], 0) + (home[k] && typeof home[k] === 'object' ? ' ' + JSON.stringify(home[k]).slice(0, 200) : '')); });
     var named = home.named || [];
@@ -1137,7 +1140,7 @@
     box.id = 'wcs-auto-panel';
     box.style.cssText = 'position:fixed;right:8px;top:60px;z-index:99999;width:420px;max-height:82vh;overflow:auto;background:rgba(20,24,28,.92);color:#eee;font:12px/1.5 sans-serif;padding:8px;border-radius:8px;border:1px solid #6a5;';
     box.innerHTML = '<style>#wcs-auto-panel input[type=number]{background:#1b2026!important;color:#fff!important;border:1px solid #7a8!important;border-radius:4px!important;font-size:12px!important;padding:2px 4px!important;height:auto!important;min-height:0!important;line-height:1.4!important}#wcs-auto-panel button{background:#2e4a2e!important;color:#fff!important;border:1px solid #8c8!important;border-radius:4px!important;font-size:12px!important;padding:3px 8px!important;height:auto!important;min-height:0!important;line-height:1.4!important;cursor:pointer}#wcs-auto-panel input[type=checkbox]{width:auto!important;height:auto!important;vertical-align:middle}#wcs-auto-panel table th,#wcs-auto-panel table td{color:#eee!important;white-space:nowrap;padding:1px 3px}</style>' +
-      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v1.4.13</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
+      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v1.4.14</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
     document.body.appendChild(box);
     try { var pp = JSON.parse(localStorage.getItem('wcsAuto.panelPos') || 'null'); if (pp && pp.x != null) { box.style.right = 'auto'; box.style.left = Math.max(0, Math.min(window.innerWidth - 60, pp.x)) + 'px'; box.style.top = Math.max(0, Math.min(window.innerHeight - 40, pp.y)) + 'px'; } } catch (e) {}
     var wh = box.querySelector('.wh'), drag = null;
