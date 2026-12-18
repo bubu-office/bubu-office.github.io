@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         問長生宗門・弟子資質天賦分隊助手
 // @namespace    wcs-sect-auto-chen
-// @version      1.4.9
+// @version      1.4.10
 // @description  依資質與天賦替內門排名，自動補任執事／長老、派駐建築，分隊建議，自動派隊採集，自動招募外門。中文浮動面板，各功能可單獨開關，預設試跑。
 // @match        https://wcs-sect.jumo.workers.dev/client/*
 // @run-at       document-start
@@ -539,17 +539,17 @@
     var cand = bs.filter(function (b) {
       if (b.kind === 'hall') return false;
       var target = (b.plans && b.plans.length && b.plans[b.plans.length - 1].to) || (b.up && b.up.to) || b.lvl;
-      return target < hallTarget && target < 8 && prio[b.kind];
+      return target < hallTarget && prio[b.kind];
     }).sort(function (a, b) { return (prio[a.kind] - prio[b.kind]) || (a.lvl - b.lvl); });
     if (cand.length && res.stone > (keep.stone || 0) + 2000) {
       var queued = bs.reduce(function (a, b) { return a + ((b.up ? 1 : 0) + ((b.plans && b.plans.length) || 0)); }, 0);
       var slots = Math.max(0, 5 - queued);
-      var plan = cand.slice(0, slots).map(function (b) { return { type: 'upgrade', args: { b: b.id }, why: '升級建築 ' + b.kind + ' ' + b.lvl + '→' + (b.lvl + 1) + '（跟隨主殿 ' + hallTarget + ' 級，8 級封頂）' }; });
+      var plan = cand.slice(0, slots).map(function (b) { return { type: 'upgrade', args: { b: b.id }, why: '升級建築 ' + b.kind + ' ' + b.lvl + '→' + (b.lvl + 1) + '（跟隨主殿 ' + hallTarget + ' 級）' }; });
       return { plan: plan, notes: queued ? ['營造佇列已有 ' + queued + ' 項'] : [] };
     }
     var allCapped = bs.every(function (b) { if (b.kind === 'hall') return true; var t = (b.plans && b.plans.length && b.plans[b.plans.length - 1].to) || (b.up && b.up.to) || b.lvl; return t >= hallTarget; });
-    if (allCapped && hallTarget < 8 && res.stone > (keep.stone || 0) + 10000) {
-      return { plan: [{ type: 'upgrade', args: { b: hall.id }, why: '升級主殿 ' + hall.lvl + '→' + (hall.lvl + 1) + '（8 級封頂，9 級費用暴漲不自動升）' }], notes: [] };
+    if (allCapped && res.stone > (keep.stone || 0) + 10000) {
+      return { plan: [{ type: 'upgrade', args: { b: hall.id }, why: '升級主殿 ' + hall.lvl + '→' + (hall.lvl + 1) + '' }], notes: [] };
     }
     return { plan: [], notes: [] };
   };
@@ -1092,7 +1092,7 @@
       tog('breakOuterOn', '外門自動突破（逐境全開，會燒資源）') +
       tog('rebirthOn', '輪迴守護（預選鎖定最佳天賦＋自動用令）') +
       '<div>　自動用令資質門檻 ' + num('rebirthApt', cfg.rebirthApt) + ' 分以上</div>' +
-      tog('dismissOn', '只留神仙天地（遣散玄品以下內門，不可復原）') + tog('buildOn', '建築自動升級（全滿才升主殿，8級封頂）') + tog('techOn', '科技自動研究（產出優先）') +
+      tog('dismissOn', '只留神仙天地（遣散玄品以下內門，不可復原）') + tog('buildOn', '建築自動升級（全滿才升主殿）') + tog('techOn', '科技自動研究（產出優先）') +
       '<div style="border:1px solid #6a5;border-radius:6px;padding:6px;margin:6px 0"><b>自動編隊設定</b><br>' +
       '每隊內門弟子 ' + num('teamSize', cfg.teamSize, '4em') + ' 人<br>' +
       '每隊外門弟子 ' + num('formOuter', cfg.formOuter, '4em') + ' 人（0＝不帶外門，自己填想要的人數）<br>' +
