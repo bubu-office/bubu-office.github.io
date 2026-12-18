@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         問長生宗門・弟子資質天賦分隊助手
 // @namespace    wcs-sect-auto-chen
-// @version      1.4.8
+// @version      1.4.9
 // @description  依資質與天賦替內門排名，自動補任執事／長老、派駐建築，分隊建議，自動派隊採集，自動招募外門。中文浮動面板，各功能可單獨開關，預設試跑。
 // @match        https://wcs-sect.jumo.workers.dev/client/*
 // @run-at       document-start
@@ -64,6 +64,9 @@
     recruitOuterOn: false,
     councilOn: false,
     craftOn: false,
+    forgeOn: false,
+    forgeApt: 60,
+    forgeTop: 30,
     exploreOn: false,
     towerOn: false,
     openingOn: false,
@@ -686,6 +689,104 @@
     });
     return out;
   };
+  // 煉器制式裝（v1.4.9）：只產內門穿得上的 g_weapon/g_robe/g_charm（w/a/f 武裝是外門的，內門穿不上，不產）。
+  // 品級跟境界走（段門檻 1/5/8/10/14 境），武器＞法衣＞護符，精製裝 e: 視為足夠不覆蓋。
+  // 獨立開關預設關；下單前算最壞消耗（地區倍率保守乘入），扣掉庫存與佇列未產出量，資源低於保留線不下單。
+  Logic.planForge = function (home, cfg, now) {
+    var out = [], notes = [];
+    var COST = { 1: [5, 30], 2: [125, 750], 3: [320, 1920], 4: [500, 3000], 5: [980, 5880] }; // [stone, mat]/件
+    var SLOTS = [['weapon', 'g_weapon', '武器'], ['robe', 'g_robe', '法衣'], ['charm', 'g_charm', '護符']];
+    function segOf(realm) { return realm >= 14 ? 5 : realm >= 10 ? 4 : realm >= 8 ? 3 : realm >= 5 ? 2 : 1; }
+    function itemOf(base, seg) { return seg > 1 ? base + seg : base; }
+    var mains = (home.named || []).filter(function (p) { return p.hero || Logic.aptOf(p) >= (cfg.forgeApt | 0 || 60); })
+      .sort(function (a, b) { return Logic.aptOf(b) - Logic.aptOf(a); })
+      .slice(0, Math.max(1, cfg.forgeTop | 0 || 30));
+    if (!mains.length) return { plan: out, notes: notes };
+    var stock = {};
+    var rawStock = home.stock || {};
+    Object.keys(rawStock).forEach(function (k) { stock[k] = rawStock[k] || 0; });
+    var queued = {};
+    (home.buildings || []).forEach(function (b) {
+      if (b.kind !== 'forge' || !b.lines) return;
+      b.lines.forEach(function (line) {
+        (line.q || []).forEach(function (job) {
+          var it = job.out || job.item;
+          if (it) queued[it] = (queued[it] || 0) + Math.max(0, (job.qty || 0) - (job.done || 0));
+        });
+      });
+    });
+    var gaps = []; // {p, slot, item, seg, slotIdx}
+    mains.forEach(function (p) {
+      var seg = segOf(p.realm || 1), eq = p.eq || {};
+      SLOTS.forEach(function (s, si) {
+        var cur = eq[s[0]];
+        if (cur) {
+          if (String(cur).indexOf('e:') === 0 || String(cur).indexOf(':immortal') >= 0) return; // 精製/仙界版足夠
+          var m = String(cur).match(/(\d+)$/), curSeg = m ? +m[1] : 1;
+          if (String(cur).indexOf(s[1]) === 0 && curSeg >= seg) return;
+        }
+        gaps.push({ p: p, slot: s[0], item: itemOf(s[1], seg), seg: seg, slotIdx: si, label: s[2] });
+      });
+    });
+    if (!gaps.length) return { plan: out, notes: notes };
+    gaps.sort(function (a, b) { return a.slotIdx - b.slotIdx || b.seg - a.seg || Logic.aptOf(b.p) - Logic.aptOf(a.p); });
+    // 先穿庫存現成的（busy/away 不能換裝，跳過）
+    gaps.forEach(function (g) {
+      if (out.length >= 6) return;
+      if (g.p.busy || g.p.away) return;
+      if ((stock[g.item] || 0) > 0) {
+        stock[g.item]--;
+        g.filled = true;
+        out.push({ type: 'equip', args: { id: g.p.id, key: g.item },
+          why: '穿制式' + g.label + '給 ' + g.p.name + '（' + g.seg + '段）' });
+      }
+    });
+    // 缺口彙總：需求 − 庫存 − 佇列未產出
+    var need = {};
+    gaps.forEach(function (g) { if (!g.filled) need[g.item] = (need[g.item] || 0) + 1; });
+    var jobs = Object.keys(need).map(function (item) {
+      var g = gaps.filter(function (x) { return x.item === item; })[0];
+      return { item: item, seg: g.seg, slotIdx: g.slotIdx, label: g.label,
+        qty: need[item] - (stock[item] || 0) - (queued[item] || 0) };
+    }).filter(function (j) { return j.qty > 0; })
+      .sort(function (a, b) { return a.slotIdx - b.slotIdx || b.seg - a.seg; });
+    if (!jobs.length) return { plan: out, notes: notes };
+    var res = Logic.resources(home);
+    var reserve = cfg.reserve || { stone: 5000, mat: 5000 };
+    var region = home.home && home.home.region;
+    var mult = region === 'immortal' ? 9 : region === 'nether' ? 3 : 1; // 守門保守估，實際扣費以伺服器為準
+    var scarce = res.stone < (reserve.stone || 0) * 2 || res.mat < (reserve.mat || 0) * 2;
+    var availStone = res.stone - (reserve.stone || 0), availMat = res.mat - (reserve.mat || 0);
+    var forgeB = (home.buildings || []).filter(function (b) { return b.kind === 'forge' && b.lines; })[0];
+    if (!forgeB) { notes.push('煉器：還沒蓋煉器坊，制式裝缺口先記著'); return { plan: out, notes: notes }; }
+    forgeB.lines.forEach(function (line, i) {
+      if (!jobs.length) return;
+      if (line.q && line.q.length) return; // 一線一批，不預扣鎖死資源
+      if (!line.mgr && !cfg.craftOn) {
+        var cands = (home.named || []).filter(function (p) { return Logic.available(p, now); })
+          .map(function (p) { return { p: p, t: Logic.fx(p, ['forge']) }; })
+          .sort(function (a, b) { return b.t - a.t; });
+        if (cands.length && cands[0].t > 0) {
+          out.push({ type: 'setLine', args: { b: forgeB.id, i: i, mgr: cands[0].p.id, n: Math.max(1, cfg.lineStaff | 0 || 5) },
+            why: '煉器坊第 ' + (i + 1) + ' 線設主理＋人手' });
+        }
+      }
+      var job = null;
+      for (var ji = 0; ji < jobs.length; ji++) {
+        if (scarce && jobs[ji].slotIdx > 0) continue; // 材料缺只做武器
+        job = jobs.splice(ji, 1)[0];
+        break;
+      }
+      if (!job) return;
+      var cs = COST[job.seg][0] * mult, cm = COST[job.seg][1] * mult;
+      var qty = Math.min(job.qty, Math.floor(availStone / cs), Math.floor(availMat / cm));
+      if (qty <= 0) { notes.push('煉器：資源在保留線下，' + job.seg + '段' + job.label + '先不開爐'); return; }
+      availStone -= qty * cs; availMat -= qty * cm;
+      out.push({ type: 'queueJob', args: { b: forgeB.id, i: i, job: { t: 'mass', item: job.item, qty: qty } },
+        why: '煉器坊第 ' + (i + 1) + ' 線開爐：' + job.seg + '段制式' + job.label + ' ×' + qty + '（估耗石' + qty * cs + '／材' + qty * cm + '）' });
+    });
+    return { plan: out, notes: notes };
+  };
   Logic.exploreTarget = function (home, cfg) {
     var region = home.home && home.home.region;
     var map = home.explored && home.explored[region];
@@ -758,7 +859,7 @@
       if (typeof v === 'object') { var ks = Object.keys(v); return '{' + ks.slice(0, 80).join(',') + (ks.length > 80 ? ',…' : '') + '}'; }
       return typeof v + ':' + String(v).slice(0, 40);
     }
-    var L = ['問長生宗門欄位診斷 v1.4.5（無帳密）'];
+    var L = ['問長生宗門欄位診斷 v1.4.9（無帳密）'];
     L.push('home 欄位: ' + shape(home, 0));
     ['nearSettle','outerRoom','outerTrips','res','stock','headcount','capacity','teamLimit','site','home'].forEach(function (k) { L.push(k + ' = ' + shape(home[k], 0) + (home[k] && typeof home[k] === 'object' ? ' ' + JSON.stringify(home[k]).slice(0, 200) : '')); });
     var named = home.named || [];
@@ -886,6 +987,7 @@
       if (cfg.recruitOuterOn) { var rr = Logic.planRecruitOuter(h, cfg); plan = plan.concat(rr.plan); planNotes = planNotes.concat(rr.notes); }
       if (cfg.councilOn) plan = plan.concat(Logic.planCouncil(h));
       if (cfg.craftOn) plan = plan.concat(Logic.planCraft(h, cfg, Date.now()));
+      if (cfg.forgeOn) { var fg = Logic.planForge(h, cfg, Date.now()); plan = plan.concat(fg.plan); planNotes = planNotes.concat(fg.notes); }
       if (cfg.exploreOn) {
         var bad = {};
         try { bad = JSON.parse(w.localStorage.getItem('wcsAuto.badTiles') || '{}'); } catch (e) {}
@@ -977,8 +1079,10 @@
       '<div>　每輪最多招 ' + num('recruitPerRound', cfg.recruitPerRound) + ' 人　同時招募隊伍 ' + num('recruitTeams', cfg.recruitTeams) + ' 隊　護送外門 ' + num('recruitEscort', cfg.recruitEscort) + ' 人</div>' +
       '<div>　保留比例 ' + num('reservePct', Math.round((cfg.reservePct || 0) * 100), '4em') + '%　至少保留 靈石' + num('reserve.stone', cfg.reserve.stone, '4em') + ' 仙材' + num('reserve.mat', cfg.reserve.mat, '4em') + ' 靈藥' + num('reserve.herb', cfg.reserve.herb, '4em') + '</div>' +
       tog('councilOn', '議事自動裁決（挑收益最高、缺的資源權重加倍）') +
-      tog('craftOn', '產線自動主理＋人手＋丹房續煉療傷丹') +
+      tog('craftOn', '產線自動主理＋人手＋丹房按境界備丹（突破丹＞重傷丹＞修煉丹）') +
       '<div>　每批數量 ' + num('craftQty', cfg.craftQty) + '　每線人手 ' + num('lineStaff', cfg.lineStaff) + ' 人</div>' +
+      tog('forgeOn', '煉器自動制式裝（主力內門，武器＞法衣＞護符，品級跟境界）') +
+      '<div>　主力資質門檻 ' + num('forgeApt', cfg.forgeApt) + ' 分以上　最多 ' + num('forgeTop', cfg.forgeTop) + ' 人（資源保留線用上面那組）</div>' +
       tog('exploreOn', '自動探索地圖（閒置全外門隊往未探索邊緣）') +
       '<div>　探索範圍 ' + num('exploreRange', cfg.exploreRange, '4.5em') + ' 格　深入未知 ' + num('exploreDepth', cfg.exploreDepth, '4.5em') + ' 格　同時探索 ' + num('exploreTeams', cfg.exploreTeams, '4.5em') + ' 隊</div>' +
       tog('towerOn', '自動爬鎮妖塔（最強內門＋外門逐層打，打輸停下）') + tog('openingOn', '自動打開山試煉（19關，優先於爬塔）') +
@@ -1030,7 +1134,7 @@
     box.id = 'wcs-auto-panel';
     box.style.cssText = 'position:fixed;right:8px;top:60px;z-index:99999;width:420px;max-height:82vh;overflow:auto;background:rgba(20,24,28,.92);color:#eee;font:12px/1.5 sans-serif;padding:8px;border-radius:8px;border:1px solid #6a5;';
     box.innerHTML = '<style>#wcs-auto-panel input[type=number]{background:#1b2026!important;color:#fff!important;border:1px solid #7a8!important;border-radius:4px!important;font-size:12px!important;padding:2px 4px!important;height:auto!important;min-height:0!important;line-height:1.4!important}#wcs-auto-panel button{background:#2e4a2e!important;color:#fff!important;border:1px solid #8c8!important;border-radius:4px!important;font-size:12px!important;padding:3px 8px!important;height:auto!important;min-height:0!important;line-height:1.4!important;cursor:pointer}#wcs-auto-panel input[type=checkbox]{width:auto!important;height:auto!important;vertical-align:middle}#wcs-auto-panel table th,#wcs-auto-panel table td{color:#eee!important;white-space:nowrap;padding:1px 3px}</style>' +
-      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v1.4.5</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
+      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v1.4.9</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
     document.body.appendChild(box);
     try { var pp = JSON.parse(localStorage.getItem('wcsAuto.panelPos') || 'null'); if (pp && pp.x != null) { box.style.right = 'auto'; box.style.left = Math.max(0, Math.min(window.innerWidth - 60, pp.x)) + 'px'; box.style.top = Math.max(0, Math.min(window.innerHeight - 40, pp.y)) + 'px'; } } catch (e) {}
     var wh = box.querySelector('.wh'), drag = null;
