@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         問長生宗門・弟子資質天賦分隊助手
 // @namespace    wcs-sect-auto-chen
-// @version      1.4.4
+// @version      1.4.6
 // @description  依資質與天賦替內門排名，自動補任執事／長老、派駐建築，分隊建議，自動派隊採集，自動招募外門。中文浮動面板，各功能可單獨開關，預設試跑。
 // @match        https://wcs-sect.jumo.workers.dev/client/*
 // @run-at       document-start
@@ -66,11 +66,15 @@
     craftOn: false,
     exploreOn: false,
     towerOn: false,
+    openingOn: false,
+    buildOn: false,
+    techOn: false,
     towerInner: 12,
     towerOuter: 100,
     breakOn: false,
     breakAptMin: 60,
     breakOuterOn: false,
+    breakStoneMin: 10000,
     rebirthOn: false,
     rebirthApt: 60,
     dismissOn: false,
@@ -502,22 +506,90 @@
     return { plan: [{ type: 'trialStart', args: { kind: 'tower', n: n, named: pick.map(function (p) { return p.id; }), mode: 'auto', stage: null, waitForScene: false },
       why: '鎮妖塔：挑戰第 ' + (floor + 1) + ' 層（內門 ' + pick.length + ' 人＋外門 ' + n + ' 人）' }], notes: [], target: floor + 1 };
   };
+  Logic.planOpening = function (home, cfg, view, nowMs) {
+    var battles = (view && view.battles) || home.battles || [];
+    if (battles.some(function (b) { return b && b.kind === 'tower'; })) return { plan: [], notes: ['開山試煉：挑戰中，等打完'] };
+    var avail = (home.opening && home.opening.available) || [];
+    var cleared = (home.tower && home.tower.cleared) || [];
+    var stage = null;
+    for (var i = 0; i < avail.length; i++) if (cleared.indexOf(avail[i]) < 0) { stage = avail[i]; break; }
+    if (!stage) return { plan: [], notes: cleared.length >= 19 ? ['開山試煉：19 關全通'] : [] };
+    var inTeam = {};
+    (home.teams || []).forEach(function (t) { (t.named || []).forEach(function (id) { inTeam[id] = 1; }); });
+    var elig = (home.named || []).filter(function (p) { return !p.busy && !p.away && !inTeam[p.id] && !(p.hurtUntil && p.hurtUntil > nowMs); })
+      .sort(function (a, b) { return Logic.powerEst(b) - Logic.powerEst(a); });
+    var pick = elig.slice(0, Math.max(1, cfg.towerInner || 12));
+    var idle = Array.isArray(home.idle) ? home.idle.reduce(function (a, x) { return a + (typeof x === 'number' ? x : 0); }, 0) : Logic.outerIdle(home).idle;
+    var n = Math.max(0, Math.min(cfg.towerOuter || 0, idle || 0));
+    if (!pick.length && !n) return { plan: [], notes: ['開山試煉：沒有可派的人'] };
+    return { plan: [{ type: 'trialStart', args: { kind: 'tower', n: n, named: pick.map(function (p) { return p.id; }), mode: 'auto', stage: stage, waitForScene: false },
+      why: '開山試煉：挑戰 ' + stage + '（內門 ' + pick.length + ' 人＋外門 ' + n + ' 人）' }], notes: [] };
+  };
+  Logic.planBuild = function (home, cfg) {
+    var bs = home.buildings || [];
+    var hall = bs.filter(function (b) { return b.kind === 'hall'; })[0];
+    if (!hall) return { plan: [], notes: [] };
+    var hallTarget = (hall.plans && hall.plans.length && hall.plans[hall.plans.length - 1].to) || (hall.up && hall.up.to) || hall.lvl;
+    var res = Logic.resources(home);
+    var keep = cfg.reserve || {};
+    var prio = { mine: 1, field: 2, garden: 3, quarters: 4, library: 5, alchemy: 6, forge: 7 };
+    var cand = bs.filter(function (b) {
+      if (b.kind === 'hall') return false;
+      var target = (b.plans && b.plans.length && b.plans[b.plans.length - 1].to) || (b.up && b.up.to) || b.lvl;
+      return target < hallTarget && target < 8 && prio[b.kind];
+    }).sort(function (a, b) { return (prio[a.kind] - prio[b.kind]) || (a.lvl - b.lvl); });
+    if (cand.length && res.stone > (keep.stone || 0) + 2000) {
+      var queued = bs.reduce(function (a, b) { return a + ((b.up ? 1 : 0) + ((b.plans && b.plans.length) || 0)); }, 0);
+      var slots = Math.max(0, 5 - queued);
+      var plan = cand.slice(0, slots).map(function (b) { return { type: 'upgrade', args: { b: b.id }, why: '升級建築 ' + b.kind + ' ' + b.lvl + '→' + (b.lvl + 1) + '（跟隨主殿 ' + hallTarget + ' 級，8 級封頂）' }; });
+      return { plan: plan, notes: queued ? ['營造佇列已有 ' + queued + ' 項'] : [] };
+    }
+    var allCapped = bs.every(function (b) { if (b.kind === 'hall') return true; var t = (b.plans && b.plans.length && b.plans[b.plans.length - 1].to) || (b.up && b.up.to) || b.lvl; return t >= hallTarget; });
+    if (allCapped && hallTarget < 8 && res.stone > (keep.stone || 0) + 10000) {
+      return { plan: [{ type: 'upgrade', args: { b: hall.id }, why: '升級主殿 ' + hall.lvl + '→' + (hall.lvl + 1) + '（8 級封頂，9 級費用暴漲不自動升）' }], notes: [] };
+    }
+    return { plan: [], notes: [] };
+  };
+  Logic.planTech = function (home, cfg) {
+    var lib = (home.buildings || []).filter(function (b) { return b.kind === 'library'; })[0];
+    if (!lib) return { plan: [], notes: [] };
+    var tech = home.tech || {};
+    var jobs = home.researchJobs || [];
+    if (jobs.length) return { plan: [], notes: ['科技研究中：' + jobs.map(function (j) { return j.id; }).join('、')] };
+    var order = ['ys1_0', 'ys1_1', 'ys1_2', 'open:build2', 'open:lab2', 'open:team1', 'zw1_0', 'open:build3', 'open:lab3', 'zw1_1', 'open:team2'];
+    for (var i = 0; i < order.length; i++) {
+      if (!tech[order[i]]) return { plan: [{ type: 'research', args: { b: lib.id, id: order[i] }, why: '研究科技 ' + order[i] }], notes: [] };
+    }
+    return { plan: [], notes: [] };
+  };
   Logic.planBreak = function (home, cfg) {
     var plan = [], notes = [];
     var res = Logic.resources(home);
     var room = home.outerRoom || 0;
-    var stoneShort = room > 0 && res.stone < room * 30; if (stoneShort) notes.push('內門自動突破暫停：靈石 ' + Math.floor(res.stone) + ' 不夠招滿外門（還差 ' + room + ' 人需 ' + room * 30 + '），先招人採石');
-    var off = (stoneShort || !cfg.breakOn) ? [] : (home.named || []).filter(function (p) { return p.autoBreak === false && Logic.aptOf(p) >= (cfg.breakAptMin || 0); });
-    if (off.length) plan.push({ type: 'namedAutoBreak', args: { ids: off.map(function (p) { return p.id; }), on: true, withLocked: true }, why: '開啟內門自動突破 ' + off.length + ' 人（資質' + (cfg.breakAptMin || 0) + '以上）' });
+    // 止血優先：外門逐境關閉排最前且標 urgent，不被每輪指令上限擠掉（v1.4.5）
     var ab = home.autoBreak || {};
     for (var r = 1; r <= 19; r++) {
       var on = !!(ab[r] || ab[String(r)]);
-      if (cfg.breakOuterOn && !on) plan.push({ type: 'setAutoBreak', args: { r: r, on: true }, why: '開啟外門自動突破（' + (REALM_NAME[r - 1] || r) + '境）' });
-      if (!cfg.breakOuterOn && on) plan.push({ type: 'setAutoBreak', args: { r: r, on: false }, why: '關閉外門自動突破（' + (REALM_NAME[r - 1] || r) + '境）止血' });
+      if (!cfg.breakOuterOn && on) plan.push({ type: 'setAutoBreak', args: { r: r, on: false }, urgent: true, why: '關閉外門自動突破（' + (REALM_NAME[r - 1] || r) + '境）止血' });
+    }
+    var stoneMin = cfg.breakStoneMin != null ? cfg.breakStoneMin : 10000;
+    var stoneShort = res.stone < stoneMin || (room > 0 && res.stone < room * 30);
+    if (stoneShort) {
+      notes.push('自動突破止血：靈石 ' + Math.floor(res.stone) + ' 低於門檻 ' + stoneMin + (room > 0 ? '（外門還差 ' + room + ' 人）' : '') + '，內門自動突破關閉中，先採石');
+      var burning = (home.named || []).filter(function (p) { return p.autoBreak === true; });
+      if (burning.length) plan.push({ type: 'namedAutoBreak', args: { ids: burning.map(function (p) { return p.id; }), on: false, withLocked: true }, urgent: true, why: '關閉內門自動突破 ' + burning.length + ' 人（靈石不足止血）' });
+    } else if (cfg.breakOn) {
+      var off = (home.named || []).filter(function (p) { return p.autoBreak === false && Logic.aptOf(p) >= (cfg.breakAptMin || 0); });
+      if (off.length) plan.push({ type: 'namedAutoBreak', args: { ids: off.map(function (p) { return p.id; }), on: true, withLocked: true }, why: '開啟內門自動突破 ' + off.length + ' 人（資質' + (cfg.breakAptMin || 0) + '以上）' });
+    }
+    if (cfg.breakOuterOn && !stoneShort) {
+      for (var r2 = 1; r2 <= 19; r2++) {
+        if (!(ab[r2] || ab[String(r2)])) plan.push({ type: 'setAutoBreak', args: { r: r2, on: true }, why: '開啟外門自動突破（' + (REALM_NAME[r2 - 1] || r2) + '境）' });
+      }
     }
     var wait = (home.named || []).filter(function (p) { return p.realm === 12 && !p.ascended && (p.xw || 0) >= 21000; });
     if (wait.length) notes.push('待飛升：' + wait.map(function (p) { return p.name; }).join('、') + '（渡劫圓滿，飛升要人工應戰，敗了燒石28800/材14400/藥14400，腳本不自動打）');
-    return { plan: plan.slice(0, 20), notes: notes };
+    return { plan: plan, notes: notes };
   };
   Logic.talentValue = function (id) {
     var t = TALENTS[id]; if (!t) return 0;
@@ -674,7 +746,7 @@
       if (typeof v === 'object') { var ks = Object.keys(v); return '{' + ks.slice(0, 80).join(',') + (ks.length > 80 ? ',…' : '') + '}'; }
       return typeof v + ':' + String(v).slice(0, 40);
     }
-    var L = ['問長生宗門欄位診斷 v1.3.3（無帳密）'];
+    var L = ['問長生宗門欄位診斷 v1.4.5（無帳密）'];
     L.push('home 欄位: ' + shape(home, 0));
     ['nearSettle','outerRoom','outerTrips','res','stock','headcount','capacity','teamLimit','site','home'].forEach(function (k) { L.push(k + ' = ' + shape(home[k], 0) + (home[k] && typeof home[k] === 'object' ? ' ' + JSON.stringify(home[k]).slice(0, 200) : '')); });
     var named = home.named || [];
@@ -808,7 +880,8 @@
         cfg._bad = bad;
         var ex = Logic.planExplore(h, cfg); plan = plan.concat(ex.plan); planNotes = planNotes.concat(ex.notes);
       }
-      if (cfg.towerOn) {
+      if (cfg.openingOn) { var op = Logic.planOpening(h, cfg, (store && store.view) || lastView, Date.now()); plan = plan.concat(op.plan); planNotes = planNotes.concat(op.notes); }
+      if (cfg.towerOn && !plan.some(function (c) { return c.type === 'trialStart'; })) {
         var tstate = {};
         try { tstate = JSON.parse(w.localStorage.getItem('wcsAuto.tower') || '{}'); } catch (e) {}
         var tw = Logic.planTower(h, cfg, (store && store.view) || lastView, tstate, Date.now());
@@ -818,11 +891,14 @@
       }
       if (cfg.breakOn || cfg.breakOuterOn !== undefined) { var bk = Logic.planBreak(h, cfg); plan = plan.concat(bk.plan); planNotes = planNotes.concat(bk.notes); }
       if (cfg.rebirthOn) { var rb = Logic.planRebirth(h, cfg); plan = plan.concat(rb.plan); planNotes = planNotes.concat(rb.notes); }
+      if (cfg.buildOn) { var bd = Logic.planBuild(h, cfg); plan = plan.concat(bd.plan); planNotes = planNotes.concat(bd.notes); }
+      if (cfg.techOn) { var tc = Logic.planTech(h, cfg); plan = plan.concat(tc.plan); planNotes = planNotes.concat(tc.notes); }
       if (cfg.dismissOn) { var dm = Logic.planDismiss(h, cfg, Date.now()); plan = plan.concat(dm.plan); planNotes = planNotes.concat(dm.notes); }
       teamPlan = cfg.teamSuggest ? Logic.suggestTeams(h, cfg, now()) : [];
-      lastPlan = plan.slice(0, cfg.maxCmdsPerRound);
+      var urgentCmds = plan.filter(function (c) { return c.urgent; });
+      lastPlan = urgentCmds.concat(plan.filter(function (c) { return !c.urgent; }).slice(0, cfg.maxCmdsPerRound));
       var exCmd = plan.filter(function (c) { return c.type === 'march' && c.args && c.args.mode === 'explore'; })[0];
-      if (exCmd && lastPlan.indexOf(exCmd) < 0 && lastPlan.length) lastPlan[lastPlan.length - 1] = exCmd; // 探索不被每輪上限擠掉
+      if (exCmd && lastPlan.indexOf(exCmd) < 0 && lastPlan.length > urgentCmds.length) lastPlan[lastPlan.length - 1] = exCmd; // 探索不被每輪上限擠掉
       render();
       for (var i = 0; i < lastPlan.length; i++) {
         var c = lastPlan[i];
@@ -858,7 +934,7 @@
   var box = null;
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   function tog(k, label) { return '<label style="display:block"><input type="checkbox" data-k="' + k + '"' + (cfg[k] ? ' checked' : '') + '> ' + label + '</label>'; }
-  function num(path, val, width) { return '<input data-p="' + path + '" type="number" value="' + val + '" style="width:' + (width || '3.2em') + '">'; }
+  function num(path, val, width) { return '<input data-p="' + path + '" type="number" value="' + val + '" style="width:' + (width || '4.5em') + '">'; }
   function render() {
     if (!box) return;
     var h = home(), rows = '';
@@ -884,16 +960,29 @@
       tog('jobOn', '自動派內門駐守資源建築／藏經閣（看該建築天賦）') + tog('jobReplace', '　天賦明顯較好時換下駐守者') +
       tog('teamSuggest', '分隊建議') + tog('autoFormOn', '自動依建議編隊（不派出）') +
       tog('dispatchOn', '自動派隊：回來的隊伍再去採集') +
-      '<div>　採集座標（沒記錄時用）：<input data-t="x" type="number" value="' + (cfg.dispatchTarget && cfg.dispatchTarget.x != null ? cfg.dispatchTarget.x : '') + '" style="width:3.5em"> , <input data-t="y" type="number" value="' + (cfg.dispatchTarget && cfg.dispatchTarget.y != null ? cfg.dispatchTarget.y : '') + '" style="width:3.5em"></div>' +
-      tog('recruitOuterOn', '自動招募外門到滿（保留資源）') + tog('councilOn', '議事自動裁決（挑收益最高、缺的資源權重加倍）') + tog('craftOn', '產線自動主理＋人手＋丹房續煉療傷丹（外門未滿且靈藥不足招募時不續煉）') + tog('exploreOn', '自動探索地圖（閒置全外門隊往未探索邊緣）') + tog('towerOn', '自動爬鎮妖塔（最強內門＋外門逐層打，打輸停下）') + tog('breakOn', '內門自動突破（依資質篩選；飛升只提醒）') + tog('breakOuterOn', '外門自動突破（逐境全開，會燒資源）') + '<div>　自動突破資質門檻 ' + num('breakAptMin', cfg.breakAptMin) + ' 分以上</div>' + tog('rebirthOn', '輪迴守護（預選鎖定最佳天賦＋自動用令）') + '<div>　自動用令資質門檻 ' + num('rebirthApt', cfg.rebirthApt) + ' 分以上</div>' + tog('dismissOn', '只留神仙天地（遣散玄品以下內門，不可復原）') + '<div>　爬塔內門 ' + num('towerInner', cfg.towerInner) + ' 人　外門 ' + num('towerOuter', cfg.towerOuter) + ' 人</div>' +  '<div>　探索範圍 ' + num('exploreRange', cfg.exploreRange, '4.5em') + ' 格　深入未知 ' + num('exploreDepth', cfg.exploreDepth, '4.5em') + ' 格　同時探索 ' + num('exploreTeams', cfg.exploreTeams, '4.5em') + ' 隊</div>' + '<div>　每批數量 ' + num('craftQty', cfg.craftQty) + '　每線人手 ' + num('lineStaff', cfg.lineStaff) + ' 人</div>' +
-      '<div>　保留比例 ' + num('reservePct', Math.round((cfg.reservePct || 0) * 100), '3em') + '%　至少保留 靈石' + num('reserve.stone', cfg.reserve.stone, '4em') + ' 仙材' + num('reserve.mat', cfg.reserve.mat, '4em') + ' 靈藥' + num('reserve.herb', cfg.reserve.herb, '4em') + '</div>' +
-       '<div>　每輪最多招 ' + num('recruitPerRound', cfg.recruitPerRound) + ' 人　同時招募隊伍 ' + num('recruitTeams', cfg.recruitTeams) + ' 隊　護送外門 ' + num('recruitEscort', cfg.recruitEscort) + ' 人</div>' +
+      '<div>　採集座標（沒記錄時用）：<input data-t="x" type="number" value="' + (cfg.dispatchTarget && cfg.dispatchTarget.x != null ? cfg.dispatchTarget.x : '') + '" style="width:4.5em"> , <input data-t="y" type="number" value="' + (cfg.dispatchTarget && cfg.dispatchTarget.y != null ? cfg.dispatchTarget.y : '') + '" style="width:4.5em"></div>' +
+      tog('recruitOuterOn', '自動招募外門到滿（保留資源）') +
+      '<div>　每輪最多招 ' + num('recruitPerRound', cfg.recruitPerRound) + ' 人　同時招募隊伍 ' + num('recruitTeams', cfg.recruitTeams) + ' 隊　護送外門 ' + num('recruitEscort', cfg.recruitEscort) + ' 人</div>' +
+      '<div>　保留比例 ' + num('reservePct', Math.round((cfg.reservePct || 0) * 100), '4em') + '%　至少保留 靈石' + num('reserve.stone', cfg.reserve.stone, '4em') + ' 仙材' + num('reserve.mat', cfg.reserve.mat, '4em') + ' 靈藥' + num('reserve.herb', cfg.reserve.herb, '4em') + '</div>' +
+      tog('councilOn', '議事自動裁決（挑收益最高、缺的資源權重加倍）') +
+      tog('craftOn', '產線自動主理＋人手＋丹房續煉療傷丹') +
+      '<div>　每批數量 ' + num('craftQty', cfg.craftQty) + '　每線人手 ' + num('lineStaff', cfg.lineStaff) + ' 人</div>' +
+      tog('exploreOn', '自動探索地圖（閒置全外門隊往未探索邊緣）') +
+      '<div>　探索範圍 ' + num('exploreRange', cfg.exploreRange, '4.5em') + ' 格　深入未知 ' + num('exploreDepth', cfg.exploreDepth, '4.5em') + ' 格　同時探索 ' + num('exploreTeams', cfg.exploreTeams, '4.5em') + ' 隊</div>' +
+      tog('towerOn', '自動爬鎮妖塔（最強內門＋外門逐層打，打輸停下）') + tog('openingOn', '自動打開山試煉（19關，優先於爬塔）') +
+      '<div>　爬塔內門 ' + num('towerInner', cfg.towerInner) + ' 人　外門 ' + num('towerOuter', cfg.towerOuter) + ' 人</div>' +
+      tog('breakOn', '內門自動突破（依資質篩選；飛升只提醒）') +
+      '<div>　自動突破資質門檻 ' + num('breakAptMin', cfg.breakAptMin) + ' 分以上　靈石低於 ' + num('breakStoneMin', cfg.breakStoneMin, '4.5em') + ' 自動關突破止血</div>' +
+      tog('breakOuterOn', '外門自動突破（逐境全開，會燒資源）') +
+      tog('rebirthOn', '輪迴守護（預選鎖定最佳天賦＋自動用令）') +
+      '<div>　自動用令資質門檻 ' + num('rebirthApt', cfg.rebirthApt) + ' 分以上</div>' +
+      tog('dismissOn', '只留神仙天地（遣散玄品以下內門，不可復原）') + tog('buildOn', '建築自動升級（全滿才升主殿，8級封頂）') + tog('techOn', '科技自動研究（產出優先）') +
       '<div style="border:1px solid #6a5;border-radius:6px;padding:6px;margin:6px 0"><b>自動編隊設定</b><br>' +
       '每隊內門弟子 ' + num('teamSize', cfg.teamSize, '4em') + ' 人<br>' +
       '每隊外門弟子 ' + num('formOuter', cfg.formOuter, '4em') + ' 人（0＝不帶外門，自己填想要的人數）<br>' +
       '最多隊伍數 ' + num('teamLimitGuess', cfg.teamLimitGuess, '4em') + ' 隊（遊戲沒給上限欄位，自己調整）<br>' +
       '保留待命內門 ' + num('jobKeepIdle', cfg.jobKeepIdle, '4em') + ' 人</div>' +
-      '<div>分數權重：資質' + num('w.apt', cfg.w.apt, '2.5em') + ' 品級' + num('w.grade', cfg.w.grade, '2.5em') + ' 天賦品' + num('w.talent', cfg.w.talent, '2.5em') + ' 境界' + num('w.realm', cfg.w.realm, '2.5em') + '</div>' +
+      '<div>分數權重：資質' + num('w.apt', cfg.w.apt, '4em') + ' 品級' + num('w.grade', cfg.w.grade, '4em') + ' 天賦品' + num('w.talent', cfg.w.talent, '4em') + ' 境界' + num('w.realm', cfg.w.realm, '4em') + '</div>' +
       '<button data-act="run">立即執行一輪</button> <button data-act="diag">欄位診斷（下載檔案）</button> <button data-act="cmdlog">指令紀錄（下載）</button> <button data-act="send">一鍵傳給環奈</button>' +
       (h && h.named ? '<div style="margin-top:4px"><b>季末留任參考</b>（只看資質/品級/天賦，不看境界）：' + esc(Logic.seasonRank(h).slice(0, 20).map(function (x) { return x.p.name; }).join('、')) + '</div>' : '') +
       (function () {
@@ -929,7 +1018,7 @@
     box.id = 'wcs-auto-panel';
     box.style.cssText = 'position:fixed;right:8px;top:60px;z-index:99999;width:420px;max-height:82vh;overflow:auto;background:rgba(20,24,28,.92);color:#eee;font:12px/1.5 sans-serif;padding:8px;border-radius:8px;border:1px solid #6a5;';
     box.innerHTML = '<style>#wcs-auto-panel input[type=number]{background:#1b2026!important;color:#fff!important;border:1px solid #7a8!important;border-radius:4px!important;font-size:12px!important;padding:2px 4px!important;height:auto!important;min-height:0!important;line-height:1.4!important}#wcs-auto-panel button{background:#2e4a2e!important;color:#fff!important;border:1px solid #8c8!important;border-radius:4px!important;font-size:12px!important;padding:3px 8px!important;height:auto!important;min-height:0!important;line-height:1.4!important;cursor:pointer}#wcs-auto-panel input[type=checkbox]{width:auto!important;height:auto!important;vertical-align:middle}#wcs-auto-panel table th,#wcs-auto-panel table td{color:#eee!important;white-space:nowrap;padding:1px 3px}</style>' +
-      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v1.4.4</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
+      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v1.4.5</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
     document.body.appendChild(box);
     try { var pp = JSON.parse(localStorage.getItem('wcsAuto.panelPos') || 'null'); if (pp && pp.x != null) { box.style.right = 'auto'; box.style.left = Math.max(0, Math.min(window.innerWidth - 60, pp.x)) + 'px'; box.style.top = Math.max(0, Math.min(window.innerHeight - 40, pp.y)) + 'px'; } } catch (e) {}
     var wh = box.querySelector('.wh'), drag = null;
