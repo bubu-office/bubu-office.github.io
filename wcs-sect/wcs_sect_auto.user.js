@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         問長生宗門・弟子資質天賦分隊助手
 // @namespace    wcs-sect-auto-chen
-// @version      1.4.7
+// @version      1.4.8
 // @description  依資質與天賦替內門排名，自動補任執事／長老、派駐建築，分隊建議，自動派隊採集，自動招募外門。中文浮動面板，各功能可單獨開關，預設試跑。
 // @match        https://wcs-sect.jumo.workers.dev/client/*
 // @run-at       document-start
@@ -667,8 +667,20 @@
             why: info[1] + '第 ' + (i + 1) + ' 線設主理＋人手 ' + staff + ' 人' });
         }
         if (b.kind === 'alchemy' && alchemyQueueOk && !(line.q && line.q.length)) {
-          out.push({ type: 'queueJob', args: { b: b.id, i: i, job: { t: 'mass', item: 'g_heal', qty: Math.max(1, cfg.craftQty | 0 || 5) } },
-            why: '丹房第 ' + (i + 1) + ' 線開爐：通用療傷丹 ×' + Math.max(1, cfg.craftQty | 0 || 5) });
+          var stock = home.stock || {};
+          var need = null;
+          var realms = {};
+          (home.named || []).forEach(function (p) { if (p.realm >= 5) realms[p.realm] = (realms[p.realm] || 0) + 1; });
+          var rs = Object.keys(realms).map(Number).sort(function (a, b2) { return b2 - a; });
+          for (var ri = 0; ri < rs.length && !need; ri++) {
+            var r = rs[ri], per = r <= 7 ? 1 : r <= 10 ? 2 : r <= 13 ? 3 : r <= 16 ? 4 : 5;
+            var wantBreak = realms[r] * per;
+            if ((stock['outer:' + r] || 0) < wantBreak) need = { item: 'outer:' + r, qty: Math.min(100, wantBreak - (stock['outer:' + r] || 0)), label: '突破丹（' + r + '境）' };
+            else if ((stock['g_wound' + r] || 0) < realms[r] * 2) need = { item: 'g_wound' + r, qty: realms[r] * 2 - (stock['g_wound' + r] || 0), label: '重傷療傷丹（' + r + '境）' };
+          }
+          if (!need) need = { item: 'g_xw', qty: Math.max(1, cfg.craftQty | 0 || 5), label: '修煉丹' };
+          out.push({ type: 'queueJob', args: { b: b.id, i: i, job: { t: 'mass', item: need.item, qty: need.qty } },
+            why: '丹房第 ' + (i + 1) + ' 線開爐：' + need.label + ' ×' + need.qty });
         }
       });
     });
