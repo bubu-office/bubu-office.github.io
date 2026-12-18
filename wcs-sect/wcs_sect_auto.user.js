@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         問長生宗門・弟子資質天賦分隊助手
 // @namespace    wcs-sect-auto-chen
-// @version      1.4.21
+// @version      1.4.22
 // @description  依資質與天賦替內門排名，自動補任執事／長老、派駐建築，分隊建議，自動派隊採集，自動招募外門。中文浮動面板，各功能可單獨開關，預設試跑。
 // @match        https://wcs-sect.jumo.workers.dev/client/*
 // @run-at       document-start
@@ -572,10 +572,18 @@
       for (var ci = 0; ci < chains.length; ci++) { var ix = chains[ci].indexOf(id); if (ix > 0) return chains[ci][ix - 1]; }
       return null;
     };
+    var gateOf = function (id) {
+      var m = id.match(/^[a-z]{2}(\d+)_(\d)$/); if (m) return 2 * (+m[1]) - 1 + (+m[2]);
+      var openGate = { 'open:build2':1,'open:lab2':1,'open:training':1,'open:village':1,'open:market':2,'open:team1':2,'open:build3':3,'open:lab3':3,'open:guard':3,'open:town':3,'open:team2':4,'open:camp':4,'open:node':4,'open:city':5,'open:team3':5,'open:build4':6,'open:lab4':6,'open:team4':6,'open:domain':7,'open:team5':8,'open:build5':10,'open:lab5':10,'open:palace':10,'open:team6':10,'open:team7':12,'open:team8':14,'open:team9':16,'open:team10':18 };
+      if (openGate[id]) return openGate[id];
+      if (/^wan:[a-z]+:2$/.test(id)) return 1;
+      if (/^wan:[a-z]+:3$/.test(id)) return 5;
+      return 1;
+    };
     var plan = [];
     for (var i = 0; i < order.length && plan.length < slots; i++) {
       var pv = prevOf(order[i]);
-      if (!tech[order[i]] && !busyIds[order[i]] && (!pv || tech[pv] || busyIds[pv])) plan.push({ type: 'research', args: { b: lib.id, id: order[i] }, why: '研究科技 ' + order[i] });
+      if (!tech[order[i]] && !busyIds[order[i]] && gateOf(order[i]) <= lib.lvl && (!pv || tech[pv] || busyIds[pv])) plan.push({ type: 'research', args: { b: lib.id, id: order[i] }, why: '研究科技 ' + order[i] });
     }
     return { plan: plan, notes: jobs.length ? ['科技研究中：' + jobs.map(function (j) { return j.id; }).join('、')] : [] };
   };
@@ -703,7 +711,7 @@
     });
     return out;
   };
-  // 煉器制式裝（v1.4.21）：只產內門穿得上的 g_weapon/g_robe/g_charm（w/a/f 武裝是外門的，內門穿不上，不產）。
+  // 煉器制式裝（v1.4.22）：只產內門穿得上的 g_weapon/g_robe/g_charm（w/a/f 武裝是外門的，內門穿不上，不產）。
   // 品級跟境界走（段門檻 1/5/8/10/14 境），武器＞法衣＞護符，精製裝 e: 視為足夠不覆蓋。
   // 獨立開關預設關；下單前算最壞消耗（地區倍率保守乘入），扣掉庫存與佇列未產出量，資源低於保留線不下單。
   Logic.planForge = function (home, cfg, now) {
@@ -873,7 +881,7 @@
       if (typeof v === 'object') { var ks = Object.keys(v); return '{' + ks.slice(0, 80).join(',') + (ks.length > 80 ? ',…' : '') + '}'; }
       return typeof v + ':' + String(v).slice(0, 40);
     }
-    var L = ['問長生宗門欄位診斷 v1.4.21（無帳密）'];
+    var L = ['問長生宗門欄位診斷 v1.4.22（無帳密）'];
     L.push('home 欄位: ' + shape(home, 0));
     ['nearSettle','outerRoom','outerTrips','res','stock','headcount','capacity','teamLimit','site','home'].forEach(function (k) { L.push(k + ' = ' + shape(home[k], 0) + (home[k] && typeof home[k] === 'object' ? ' ' + JSON.stringify(home[k]).slice(0, 200) : '')); });
     var named = home.named || [];
@@ -1046,7 +1054,7 @@
               note('座標 ' + c.args.x + ',' + c.args.y + ' 已記黑名單，之後跳過');
             } catch (e) {}
           }
-          // v1.4.21: one failure does not block the rest of the round
+          // v1.4.22: one failure does not block the rest of the round
         }
         await sleep(rnd(cfg.cmdGapMin, cfg.cmdGapMax));
       }
@@ -1151,7 +1159,7 @@
     box.id = 'wcs-auto-panel';
     box.style.cssText = 'position:fixed;right:8px;top:60px;z-index:99999;width:420px;max-height:82vh;overflow:auto;background:rgba(20,24,28,.92);color:#eee;font:12px/1.5 sans-serif;padding:8px;border-radius:8px;border:1px solid #6a5;';
     box.innerHTML = '<style>#wcs-auto-panel input[type=number]{background:#1b2026!important;color:#fff!important;border:1px solid #7a8!important;border-radius:4px!important;font-size:12px!important;padding:2px 4px!important;height:auto!important;min-height:0!important;line-height:1.4!important}#wcs-auto-panel button{background:#2e4a2e!important;color:#fff!important;border:1px solid #8c8!important;border-radius:4px!important;font-size:12px!important;padding:3px 8px!important;height:auto!important;min-height:0!important;line-height:1.4!important;cursor:pointer}#wcs-auto-panel input[type=checkbox]{width:auto!important;height:auto!important;vertical-align:middle}#wcs-auto-panel table th,#wcs-auto-panel table td{color:#eee!important;white-space:nowrap;padding:1px 3px}</style>' +
-      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v1.4.21</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
+      '<div style="display:flex;justify-content:space-between;cursor:pointer" class="wh"><b>宗門助手 v1.4.22</b><span>' + (cfg.panelOpen ? '－' : '＋') + '</span></div><div class="wb"></div>';
     document.body.appendChild(box);
     try { var pp = JSON.parse(localStorage.getItem('wcsAuto.panelPos') || 'null'); if (pp && pp.x != null) { box.style.right = 'auto'; box.style.left = Math.max(0, Math.min(window.innerWidth - 60, pp.x)) + 'px'; box.style.top = Math.max(0, Math.min(window.innerHeight - 40, pp.y)) + 'px'; } } catch (e) {}
     var wh = box.querySelector('.wh'), drag = null;
