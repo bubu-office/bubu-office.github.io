@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         問長生宗門・弟子資質天賦分隊助手
 // @namespace    wcs-sect-auto-chen
-// @version      1.4.6
+// @version      1.4.7
 // @description  依資質與天賦替內門排名，自動補任執事／長老、派駐建築，分隊建議，自動派隊採集，自動招募外門。中文浮動面板，各功能可單獨開關，預設試跑。
 // @match        https://wcs-sect.jumo.workers.dev/client/*
 // @run-at       document-start
@@ -556,7 +556,7 @@
     var tech = home.tech || {};
     var jobs = home.researchJobs || [];
     if (jobs.length) return { plan: [], notes: ['科技研究中：' + jobs.map(function (j) { return j.id; }).join('、')] };
-    var order = ['ys1_0', 'ys1_1', 'ys1_2', 'open:build2', 'open:lab2', 'open:team1', 'zw1_0', 'open:build3', 'open:lab3', 'zw1_1', 'open:team2'];
+    var order = ['ys1_0', 'open:build2', 'open:lab2', 'open:team1', 'zw1_0', 'ys1_1', 'open:build3', 'open:lab3', 'open:team2', 'zw1_1', 'ys1_2', 'open:build4', 'open:lab4', 'open:team3', 'zw1_2'];
     for (var i = 0; i < order.length; i++) {
       if (!tech[order[i]]) return { plan: [{ type: 'research', args: { b: lib.id, id: order[i] }, why: '研究科技 ' + order[i] }], notes: [] };
     }
