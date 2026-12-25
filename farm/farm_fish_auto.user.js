@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         礦石鎮多人版 自動釣魚
 // @namespace    kanna.farm
-// @version      1.3.0
+// @version      1.5.0
 // @description  站到水邊、裝備釣魚竿後開啟：自動拋竿、偵測上鉤、拉竿、重複。v0.3：降低上鉤門檻、擴大監看範圍、連續變化也判定。v0.2：上鉤偵測改為每竿自動校準當地畫面噪音（水面動畫、天氣、NPC），用瞬間變化尖峰判斷，不用手調門檻。
 // @match        https://farm.lakkev.com/play*
 // @run-at       document-start
@@ -126,6 +126,19 @@
   // 主角在畫面中央附近；上鉤時頭上出現驚嘆號、釣竿彎下，區域變化會突然變大。
   // 水面動畫會有小變化，所以用「變化量超過門檻」判斷，門檻可在面板調整。
   const REGION = { x0: 68, x1: 172, y0: 22, y1: 114 };
+  // 驚嘆號是頭上突然出現的白色泡泡：數頭上方區域的近白像素，比整體變化更準、不會被路人/水面騙
+  function whiteCount(f) {
+    let n = 0;
+    for (let y = 34; y < 78; y++) {
+      const row = y * W;
+      for (let x = 100; x < 142; x++) {
+        const px = f[row + x];
+        const r = px & 0xff, g = (px >> 8) & 0xff, b = (px >> 16) & 0xff;
+        if (r > 235 && g > 235 && b > 235) n++;
+      }
+    }
+    return n;
+  }
   function diffCount(a, b) {
     let n = 0;
     for (let y = REGION.y0; y < REGION.y1; y++) {
@@ -158,7 +171,7 @@
       'font:13px/1.5 system-ui,sans-serif;padding:10px 12px;border-radius:10px;min-width:190px;box-shadow:0 2px 12px rgba(0,0,0,.4)';
     panel.innerHTML =
       '<div data-f="head" style="font-weight:700;margin-bottom:6px;cursor:move;user-select:none;display:flex;justify-content:space-between;align-items:center">' +
-      '<span>🎣 自動釣魚 v1.3</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
+      '<span>🎣 自動釣魚 v1.5</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
       '<div data-f="body">' +
       '<div data-f="status">待機</div>' +
       '<div data-f="count">拋竿 0／上鉤 0</div>' +
@@ -326,6 +339,7 @@
       if (!wasmMemory || findBox() == null) { state.status = '存檔失敗：還沒找到遊戲記憶體（先進遊戲、重新整理頁面）'; paint(); return; }
       const count = () => new Uint32Array(wasmMemory.buffer)[(findBox() + 0x3c) / 4];
       const before = count();
+      const savedBefore = document.getElementById('saved')?.textContent || '';
       state.status = '存檔中…';
       paint();
       for (let i = 0; i < 60; i++) {
@@ -335,9 +349,13 @@
           // 遊戲寫了存檔還不夠，要等網站上傳到伺服器（#saved 顯示時間）才算真的存好
           state.status = '遊戲已寫存檔，等上傳伺服器…';
           paint();
-          await sleep(3500);
+          for (let k = 0; k < 25; k++) {
+            await sleep(400);
+            const t = document.getElementById('saved')?.textContent || '';
+            if (t && t !== savedBefore) { state.status = `伺服器存檔更新：${t}`; paint(); return; }
+          }
           const savedText = document.getElementById('saved')?.textContent || '';
-          state.status = savedText ? `伺服器存檔：${savedText}` : '已寫存檔，但看不到伺服器時間，先別關頁面';
+          state.status = `上傳沒更新（網站顯示：${savedText || '無'}），先別關頁面`;
           paint();
           return;
         }
@@ -417,16 +435,18 @@
       paint();
       let prev = new Uint32Array(frame);
       const samples = [];
+      let whiteBase = 0;
       const calEnd = Date.now() + 2500;
       while (state.running && Date.now() < calEnd) {
         await sleep(90);
         if (!frame) continue;
         samples.push(diffCount(prev, frame));
+        whiteBase = Math.max(whiteBase, whiteCount(frame));
         prev = new Uint32Array(frame);
       }
       samples.sort((a, b) => a - b);
       const noise = samples.length ? samples[Math.floor(samples.length * 0.6)] : 0; // p60，避免拋竿水花污染
-      const spike = Math.max(17, noise * 1.5 + 9);
+      const spike = Math.max(30, noise * 2.2 + 16); // 拉高：之前太敏感會亂收竿
       state.noise = noise;
       state.spike = Math.round(spike);
 
@@ -450,7 +470,8 @@
           if (d > state.peakDiff) state.peakDiff = d;
           if (++tick % 12 === 0) paint();
           hot = d >= Math.max(14, noise * 1.5 + 7) ? hot + 1 : 0;
-          if (d >= spike) {
+          const whiteJump = whiteCount(f) - whiteBase;
+          if (whiteJump >= 35 || d >= spike) { // 驚嘆號泡泡出現，或超大變化尖峰
             clearTimeout(timer); clearInterval(stopCheck); watcher = null;
             document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyZ', bubbles: true, cancelable: true }));
             setTimeout(() => document.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyZ', bubbles: true, cancelable: true })), 90);
