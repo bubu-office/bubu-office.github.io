@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         礦石鎮多人版 自動釣魚
 // @namespace    kanna.farm
-// @version      1.6.0
+// @version      1.7.0
 // @description  站到水邊、裝備釣魚竿後開啟：自動拋竿、偵測上鉤、拉竿、重複。v0.3：降低上鉤門檻、擴大監看範圍、連續變化也判定。v0.2：上鉤偵測改為每竿自動校準當地畫面噪音（水面動畫、天氣、NPC），用瞬間變化尖峰判斷，不用手調門檻。
 // @match        https://farm.lakkev.com/play*
 // @run-at       document-start
@@ -171,7 +171,7 @@
       'font:13px/1.5 system-ui,sans-serif;padding:10px 12px;border-radius:10px;min-width:190px;box-shadow:0 2px 12px rgba(0,0,0,.4)';
     panel.innerHTML =
       '<div data-f="head" style="font-weight:700;margin-bottom:6px;cursor:move;user-select:none;display:flex;justify-content:space-between;align-items:center">' +
-      '<span>🎣 自動釣魚 v1.6</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
+      '<span>🎣 自動釣魚 v1.7</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
       '<div data-f="body">' +
       '<div data-f="status">待機</div>' +
       '<div data-f="count">拋竿 0／上鉤 0</div>' +
@@ -255,9 +255,9 @@
         await sleep(160);
         await press('KeyX', 140);
         document.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyA', bubbles: true, cancelable: true }));
-        await sleep(650);
-        await press('KeyX', 140); // 丟進出貨箱
-        await sleep(750);
+        await sleep(800);
+        await press('KeyX', 320); // 丟進出貨箱（按久一點）
+        await sleep(900);
         sold++;
         state.status = `自動賣貨：第 ${sold} 件`;
         paint();
@@ -300,20 +300,28 @@
       for (const wp of points) {
         if (!state.walking) break;
         const deadline = Date.now() + 9000;
+        let best = 1e9, stuckSince = Date.now();
         while (state.walking && Date.now() < deadline) {
           const p = readPos();
           if (!p) break;
-          if (p.map !== wp.map) { await sleep(500); continue; } // 換地圖中，等座標更新
+          if (p.map !== wp.map) { await sleep(500); continue; }
           const dx = wp.x - p.x, dy = wp.y - p.y;
-          if (Math.hypot(dx, dy) <= 7) break;
-          const keys = [];
-          if (Math.abs(dx) > 5) keys.push(dx > 0 ? 'ArrowRight' : 'ArrowLeft');
-          if (Math.abs(dy) > 5) keys.push(dy > 0 ? 'ArrowDown' : 'ArrowUp');
-          keys.push('KeyS'); // 跑
-          keys.forEach((k) => holdKey(k, true));
-          await sleep(240);
-          keys.forEach((k) => holdKey(k, false));
-          await sleep(40);
+          const dist = Math.hypot(dx, dy);
+          if (dist <= 12) break;
+          if (dist < best - 2) { best = dist; stuckSince = Date.now(); }
+          else if (Date.now() - stuckSince > 3000) break; // 卡住就跳下一個點，不原地來回
+          state.status = `尋路中 座標(${p.x},${p.y})→(${wp.x},${wp.y})`;
+          paint();
+          // 只走一個軸（先走差距大的），短按避免衝過頭來回跑
+          const key = Math.abs(dx) >= Math.abs(dy)
+            ? (dx > 0 ? 'ArrowRight' : 'ArrowLeft')
+            : (dy > 0 ? 'ArrowDown' : 'ArrowUp');
+          holdKey(key, true);
+          if (dist > 60) holdKey('KeyS', true);
+          await sleep(dist > 60 ? 200 : 110);
+          holdKey(key, false);
+          holdKey('KeyS', false);
+          await sleep(60);
         }
       }
       state.walking = false;
