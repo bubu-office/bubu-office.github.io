@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         礦石鎮多人版 自動釣魚
 // @namespace    kanna.farm
-// @version      0.6.0
+// @version      0.7.0
 // @description  站到水邊、裝備釣魚竿後開啟：自動拋竿、偵測上鉤、拉竿、重複。v0.3：降低上鉤門檻、擴大監看範圍、連續變化也判定。v0.2：上鉤偵測改為每竿自動校準當地畫面噪音（水面動畫、天氣、NPC），用瞬間變化尖峰判斷，不用手調門檻。
 // @match        https://farm.lakkev.com/play*
 // @run-at       document-start
@@ -20,6 +20,20 @@
     return m;
   };
   WebAssembly.Memory.prototype = OrigMemory.prototype;
+  // 備援：模擬器若在腳本注入前就建好記憶體，從 instantiate 的 imports 裡撈
+  const grabMemory = (imports) => {
+    try {
+      for (const mod of Object.values(imports || {}))
+        for (const val of Object.values(mod || {}))
+          if (val instanceof OrigMemory && !wasmMemory) wasmMemory = val;
+    } catch (e) {}
+  };
+  const origInstantiate = WebAssembly.instantiate;
+  WebAssembly.instantiate = function (src, imports) { grabMemory(imports); return origInstantiate.call(this, src, imports); };
+  if (WebAssembly.instantiateStreaming) {
+    const origStreaming = WebAssembly.instantiateStreaming;
+    WebAssembly.instantiateStreaming = function (src, imports) { grabMemory(imports); return origStreaming.call(this, src, imports); };
+  }
 
   let boxAt = null;
   function findBox() {
@@ -29,7 +43,15 @@
     const known = Number(localStorage.getItem('a4nj.mp.box'));
     if (known && v[known / 4] === 0x3142504d) { boxAt = known; return boxAt; }
     for (let i = 0; i < v.length; i++) {
-      if (v[i] === 0x3142504d && v[i + 1] > 0 && v[i + 1] < 0x7fffffff) { boxAt = i * 4; return boxAt; }
+      if (v[i] !== 0x3142504d) continue;
+      const game = v[i + 0x50 / 4] >>> 0;
+      if (game < 0x02000000 || game >= 0x0203f000) continue; // ROM 裡的 magic 常數沒有有效遊戲指標
+      const ewram = i * 4 - 0x3ff00;
+      if (ewram < 0) continue;
+      const bits = v[(ewram + (game - 0x02000000) + 0x1bd8 + 0x44) / 4] >>> 0;
+      const max = 150 + (bits & 15) * 10, stam = (bits >>> 7) & 0xff;
+      if (stam > max + 50) continue;
+      boxAt = i * 4; return boxAt;
     }
     return null;
   }
@@ -121,7 +143,7 @@
       'font:13px/1.5 system-ui,sans-serif;padding:10px 12px;border-radius:10px;min-width:190px;box-shadow:0 2px 12px rgba(0,0,0,.4)';
     panel.innerHTML =
       '<div data-f="head" style="font-weight:700;margin-bottom:6px;cursor:move;user-select:none;display:flex;justify-content:space-between;align-items:center">' +
-      '<span>🎣 自動釣魚 v0.6</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
+      '<span>🎣 自動釣魚 v0.7</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
       '<div data-f="body">' +
       '<div data-f="status">待機</div>' +
       '<div data-f="count">拋竿 0／上鉤 0</div>' +
@@ -173,7 +195,7 @@
         bar.style.width = Math.min(100, st.stamina / st.max * 100) + '%';
         bar.style.background = st.stamina <= 20 ? '#e05252' : st.stamina <= 50 ? '#e0b252' : '#5ac85a';
         state.stamina = st;
-      } else el.textContent = '體力 --（進遊戲後顯示）';
+      } else el.textContent = !wasmMemory ? '體力 --（記憶體未攔到，重新整理頁面）' : '體力 --（進遊戲後顯示）';
     }, 600);
     statusEl = panel.querySelector('[data-f=status]');
     countEl = panel.querySelector('[data-f=count]');
