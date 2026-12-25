@@ -1,0 +1,214 @@
+// ==UserScript==
+// @name         礦石鎮多人版 自動釣魚
+// @namespace    kanna.farm
+// @version      0.2.0
+// @description  站到水邊、裝備釣魚竿後開啟：自動拋竿、偵測上鉤、拉竿、重複。v0.2：上鉤偵測改為每竿自動校準當地畫面噪音（水面動畫、天氣、NPC），用瞬間變化尖峰判斷，不用手調門檻。
+// @match        https://farm.lakkev.com/play*
+// @run-at       document-start
+// @grant        none
+// ==/UserScript==
+
+(() => {
+  'use strict';
+
+  // ---------- 擷取遊戲畫面（240x160 RGBA） ----------
+  // 模擬器每格用 texImage2D 把畫面交給 WebGL（steady.js 同一招），在這裡複製一份。
+  const W = 240, H = 160;
+  let frame = null; // Uint32Array(W*H)，最新一格
+  let frameAt = 0;
+  const origGetContext = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (...args) {
+    const gl = origGetContext.apply(this, args);
+    if (gl && gl.texImage2D && !gl.__fishHook) {
+      gl.__fishHook = true;
+      const raw = gl.texImage2D;
+      gl.texImage2D = function (...t) {
+        try {
+          const [, , , tw, th, , format, type, data, at = 0] = t;
+          if (t.length >= 9 && tw === W && th === H && format === gl.RGBA &&
+              type === gl.UNSIGNED_BYTE && data && data.buffer) {
+            const view = new Uint32Array(data.buffer, data.byteOffset + at, W * H);
+            if (!frame) frame = new Uint32Array(W * H);
+            frame.set(view);
+            frameAt = performance.now();
+          }
+        } catch (e) { /* 擷取失敗不影響遊戲 */ }
+        return raw.apply(gl, t);
+      };
+    }
+    return gl;
+  };
+
+  // ---------- 送按鍵（和真人按鍵盤同一條路：stage.js guardKeys 收 document keydown） ----------
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  async function press(code, holdMs = 140) {
+    document.dispatchEvent(new KeyboardEvent('keydown', { code, bubbles: true, cancelable: true }));
+    await sleep(holdMs);
+    document.dispatchEvent(new KeyboardEvent('keyup', { code, bubbles: true, cancelable: true }));
+  }
+  const pressB = () => press('KeyZ'); // Z = GBA B = 用工具（釣魚竿拋竿/拉竿）
+
+  // ---------- 上鉤偵測：拋竿後記錄基準畫面，監看主角周圍區域的像素變化量 ----------
+  // 主角在畫面中央附近；上鉤時頭上出現驚嘆號、釣竿彎下，區域變化會突然變大。
+  // 水面動畫會有小變化，所以用「變化量超過門檻」判斷，門檻可在面板調整。
+  const REGION = { x0: 92, x1: 152, y0: 30, y1: 100 };
+  function diffCount(a, b) {
+    let n = 0;
+    for (let y = REGION.y0; y < REGION.y1; y++) {
+      const row = y * W;
+      for (let x = REGION.x0; x < REGION.x1; x++) {
+        if (a[row + x] !== b[row + x]) n++;
+      }
+    }
+    return n;
+  }
+
+  // ---------- 面板 ----------
+  const state = {
+    running: false,
+    casts: 0,
+    bites: 0,
+    maxCasts: 50,
+    threshold: 260,     // 上鉤判定：區域變化像素數門檻（實測校準）
+    maxWaitSec: 35,     // 等上鉤最久，超過就收竿重拋
+    status: '待機',
+    lastDiff: 0,
+    peakDiff: 0,
+  };
+
+  let panel, statusEl, countEl;
+  function buildPanel() {
+    if (panel || !document.body) return;
+    panel = document.createElement('div');
+    panel.style.cssText = 'position:fixed;right:10px;top:10px;z-index:99999;background:rgba(20,24,32,.92);color:#fff;' +
+      'font:13px/1.5 system-ui,sans-serif;padding:10px 12px;border-radius:10px;min-width:190px;box-shadow:0 2px 12px rgba(0,0,0,.4)';
+    panel.innerHTML =
+      '<div style="font-weight:700;margin-bottom:6px">🎣 自動釣魚 v0.2</div>' +
+      '<div data-f="status">待機</div>' +
+      '<div data-f="count">拋竿 0／上鉤 0</div>' +
+      '<label style="display:block;margin-top:6px">最多拋竿 <input data-f="max" type="number" value="50" min="1" style="width:56px"></label>' +
+      '<div style="margin-top:8px;display:flex;gap:6px">' +
+      '<button data-f="toggle" style="flex:1;padding:6px;cursor:pointer">開始</button>' +
+      '<button data-f="shot" style="padding:6px;cursor:pointer">存畫面</button></div>' +
+      '<div style="opacity:.65;font-size:11px;margin-top:6px">先站到水邊、裝備釣魚竿再開始</div>';
+    document.body.appendChild(panel);
+    statusEl = panel.querySelector('[data-f=status]');
+    countEl = panel.querySelector('[data-f=count]');
+    panel.querySelector('[data-f=toggle]').onclick = (e) => {
+      state.maxCasts = Math.max(1, +panel.querySelector('[data-f=max]').value || 50);
+      if (state.running) stop('手動停止');
+      else start();
+      e.target.textContent = state.running ? '停止' : '開始';
+      e.target.blur();
+    };
+    panel.querySelector('[data-f=shot]').onclick = (e) => { saveShot(); e.target.blur(); };
+  }
+  function paint() {
+    if (!statusEl) return;
+    statusEl.textContent = state.status + (state.running ? `（噪音 ${state.noise ?? '-'}／門檻 ${state.spike ?? '-'}／變化 ${state.lastDiff}）` : '');
+    countEl.textContent = `拋竿 ${state.casts}／上鉤 ${state.bites}`;
+    const btn = panel.querySelector('[data-f=toggle]');
+    if (btn) btn.textContent = state.running ? '停止' : '開始';
+  }
+  function saveShot() {
+    if (!frame) { state.status = '還沒擷取到畫面（先開始遊玩）'; paint(); return; }
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(frame.buffer.slice(0)), W, H), 0, 0);
+    const a = document.createElement('a');
+    a.href = c.toDataURL('image/png');
+    a.download = 'farm-frame.png';
+    a.click();
+  }
+
+  // ---------- 主迴圈 ----------
+  function stop(why) {
+    state.running = false;
+    state.status = why;
+    paint();
+  }
+
+  async function start() {
+    if (!frame || performance.now() - frameAt > 3000) {
+      state.status = '還沒擷取到遊戲畫面：先按「開始遊玩」進遊戲，再開自動釣魚';
+      paint();
+      return;
+    }
+    state.running = true;
+    state.casts = 0;
+    state.bites = 0;
+    paint();
+
+    while (state.running && state.casts < state.maxCasts) {
+      // 拋竿
+      state.status = '拋竿';
+      state.peakDiff = 0;
+      paint();
+      await pressB();
+      state.casts++;
+      paint();
+      await sleep(1600); // 等拋竿動作完成、浮標落水
+      if (!state.running) break;
+      if (!frame) { stop('畫面擷取中斷'); break; }
+
+      // 自動校準：先量 2.5 秒當地畫面噪音（水面動畫/天氣/路人），
+      // 上鉤是瞬間事件（驚嘆號出現+釣竿彎下），用「連續兩格的變化尖峰」判斷，
+      // 門檻 = 當地噪音的倍數，每個釣點、每竿都重新量，不用手調。
+      state.status = '校準畫面噪音…';
+      paint();
+      let prev = new Uint32Array(frame);
+      const samples = [];
+      const calEnd = Date.now() + 2500;
+      while (state.running && Date.now() < calEnd) {
+        await sleep(90);
+        if (!frame) continue;
+        samples.push(diffCount(prev, frame));
+        prev = new Uint32Array(frame);
+      }
+      samples.sort((a, b) => a - b);
+      const noise = samples.length ? samples[Math.floor(samples.length * 0.9)] : 0; // p90
+      const spike = Math.max(45, noise * 3 + 25);
+      state.noise = noise;
+      state.spike = Math.round(spike);
+
+      const deadline = Date.now() + state.maxWaitSec * 1000;
+      let bit = false;
+      state.status = '等魚上鉤…';
+      paint();
+
+      while (state.running && Date.now() < deadline) {
+        await sleep(70);
+        if (!frame) continue;
+        const d = diffCount(prev, frame);
+        prev = new Uint32Array(frame);
+        state.lastDiff = d;
+        if (d > state.peakDiff) state.peakDiff = d;
+        paint();
+        if (d >= spike) { bit = true; break; }
+      }
+      if (!state.running) break;
+
+      if (bit) {
+        state.bites++;
+        state.status = '上鉤！拉竿';
+        paint();
+        await pressB();          // 拉竿
+        await sleep(2200);       // 等釣起/收進背包的動作與訊息
+        await press('KeyX');     // 若有「釣到了」對話，按 A 關掉（沒對話時是調查，站在水邊通常無害）
+        await sleep(700);
+      } else {
+        state.status = '太久沒上鉤，收竿重拋';
+        paint();
+        await pressB();          // 收竿
+        await sleep(1200);
+      }
+    }
+    if (state.running) stop(`完成：拋竿 ${state.casts} 次、上鉤 ${state.bites} 次`);
+  }
+
+  // 面板等 body 出現再掛（document-start 時 body 可能還不存在）
+  const timer = setInterval(() => {
+    buildPanel();
+    if (panel) { clearInterval(timer); paint(); }
+  }, 500);
+})();
