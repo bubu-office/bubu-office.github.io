@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         礦石鎮多人版 自動釣魚
 // @namespace    kanna.farm
-// @version      1.1.0
+// @version      1.2.0
 // @description  站到水邊、裝備釣魚竿後開啟：自動拋竿、偵測上鉤、拉竿、重複。v0.3：降低上鉤門檻、擴大監看範圍、連續變化也判定。v0.2：上鉤偵測改為每竿自動校準當地畫面噪音（水面動畫、天氣、NPC），用瞬間變化尖峰判斷，不用手調門檻。
 // @match        https://farm.lakkev.com/play*
 // @run-at       document-start
@@ -158,7 +158,7 @@
       'font:13px/1.5 system-ui,sans-serif;padding:10px 12px;border-radius:10px;min-width:190px;box-shadow:0 2px 12px rgba(0,0,0,.4)';
     panel.innerHTML =
       '<div data-f="head" style="font-weight:700;margin-bottom:6px;cursor:move;user-select:none;display:flex;justify-content:space-between;align-items:center">' +
-      '<span>🎣 自動釣魚 v1.1</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
+      '<span>🎣 自動釣魚 v1.2</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
       '<div data-f="body">' +
       '<div data-f="status">待機</div>' +
       '<div data-f="count">拋竿 0／上鉤 0</div>' +
@@ -323,22 +323,22 @@
     };
     panel.querySelector('[data-f=save]').onclick = async (e) => {
       e.target.blur();
-      const box = findBox();
-      if (box == null || !wasmMemory) { state.status = '存檔失敗：還沒找到遊戲記憶體（先進遊戲）'; paint(); return; }
-      const v = new Uint32Array(wasmMemory.buffer);
-      const before = v[(box + 0x3c) / 4];
-      new Uint8Array(wasmMemory.buffer)[box + 0x54] = 1; // 信箱 +0x54：請遊戲在安全時機存檔（mp.js requestSave 同一招）
+      if (!wasmMemory || findBox() == null) { state.status = '存檔失敗：還沒找到遊戲記憶體（先進遊戲、重新整理頁面）'; paint(); return; }
+      const count = () => new Uint32Array(wasmMemory.buffer)[(findBox() + 0x3c) / 4];
+      const before = count();
       state.status = '存檔中…';
       paint();
       for (let i = 0; i < 60; i++) {
+        if (i % 10 === 0) new Uint8Array(wasmMemory.buffer)[findBox() + 0x54] = 1;
         await sleep(200);
-        if (v[(box + 0x3c) / 4] !== before) {
+        if (count() !== before) {
           state.status = '已存檔 ' + new Date().toLocaleTimeString('zh-TW', { hour12: false });
           paint();
           return;
         }
       }
-      state.status = '存檔沒完成（對話/選單中存不了，關掉再按）';
+      const flag = new Uint8Array(wasmMemory.buffer)[findBox() + 0x54];
+      state.status = flag ? '存檔沒完成：遊戲還沒處理（對話/選單/釣魚中？站著不動再按）' : '存檔沒完成：遊戲處理了但沒寫出（再按一次）';
       paint();
     };
   }
