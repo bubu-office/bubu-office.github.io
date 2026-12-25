@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         礦石鎮多人版 自動釣魚
 // @namespace    kanna.farm
-// @version      2.4.0
+// @version      2.7.0
 // @description  站到水邊、裝備釣魚竿後開啟：自動拋竿、偵測上鉤、拉竿、重複。v0.3：降低上鉤門檻、擴大監看範圍、連續變化也判定。v0.2：上鉤偵測改為每竿自動校準當地畫面噪音（水面動畫、天氣、NPC），用瞬間變化尖峰判斷，不用手調門檻。
 // @match        https://farm.lakkev.com/play*
 // @run-at       document-start
@@ -171,7 +171,7 @@
       'font:13px/1.5 system-ui,sans-serif;padding:10px 12px;border-radius:10px;min-width:190px;box-shadow:0 2px 12px rgba(0,0,0,.4)';
     panel.innerHTML =
       '<div data-f="head" style="font-weight:700;margin-bottom:6px;cursor:move;user-select:none;display:flex;justify-content:space-between;align-items:center">' +
-      '<span>🎣 自動釣魚 v2.4</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
+      '<span>🎣 自動釣魚 v2.7</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
       '<div data-f="body">' +
       '<div data-f="status">待機</div>' +
       '<div data-f="count">拋竿 0／上鉤 0</div>' +
@@ -337,9 +337,20 @@
         if (!last || last.map !== p.map || Math.hypot(p.x - last.x, p.y - last.y) > 10) route.push(p);
       }, 180);
     };
-    const holdKey = (code, on) => document.dispatchEvent(new KeyboardEvent(on ? 'keydown' : 'keyup', { code, bubbles: true, cancelable: true }));
+    // 讀使用者自己的改鍵設定（a4nj.keys），跑步鍵不一定是 S
+  const keyFor = (name, fallback) => {
+    try {
+      const m = JSON.parse(localStorage.getItem('a4nj.keys') || 'null');
+      if (m && typeof m[name] === 'string') return m[name];
+      if (m) for (const [code, n] of Object.entries(m)) if (n === name) return code;
+    } catch (e) {}
+    return fallback;
+  };
+  const RUN_KEY = keyFor('R', 'KeyS');
+  const holdKey = (code, on) => document.dispatchEvent(new KeyboardEvent(on ? 'keydown' : 'keyup', { code, bubbles: true, cancelable: true }));
     async function walkRoute(points, label) {
       if (!points.length) { state.status = '還沒錄路線：先按「錄路線」走一次'; paint(); return false; }
+      document.activeElement?.blur();
       state.walking = true;
       let held = new Set();
       const setHeld = (want) => {
@@ -361,14 +372,28 @@
           const dist = Math.hypot(dx, dy);
           if (dist <= (isLast ? 4 : 12)) break; // 最後一點要精準站在箱前
           if (dist < best - 2) { best = dist; stuckSince = Date.now(); }
-          else if (Date.now() - stuckSince > 3000) break; // 卡住就跳下一個點，不原地來回
+          else if (Date.now() - stuckSince > 1300) {
+            // 撞到東西：側移繞開，左右交替試
+            setHeld([]);
+            state.sideFlip = !state.sideFlip;
+            const side = Math.abs(dx) >= Math.abs(dy)
+              ? (state.sideFlip ? 'ArrowUp' : 'ArrowDown')
+              : (state.sideFlip ? 'ArrowLeft' : 'ArrowRight');
+            state.status = '撞到東西，側移繞開…';
+            paint();
+            holdKey(side, true); holdKey(RUN_KEY, true);
+            await sleep(420);
+            holdKey(side, false); holdKey(RUN_KEY, false);
+            best = 1e9; stuckSince = Date.now();
+            continue;
+          }
           state.status = `尋路中 座標(${p.x},${p.y})→(${wp.x},${wp.y})`;
           paint();
           // 按住不放連續走，方向變了才換鍵（不再連點）
           const want = [];
           if (Math.abs(dx) > 6) want.push(dx > 0 ? 'ArrowRight' : 'ArrowLeft');
           if (Math.abs(dy) > 6) want.push(dy > 0 ? 'ArrowDown' : 'ArrowUp');
-          if (!isLast) want.push('KeyS'); // 全程跑步，最後精修才慢慢蹭
+          if (!isLast) want.push(RUN_KEY); // 全程跑步，最後精修才慢慢蹭
           setHeld(want);
           await sleep(130);
         }
