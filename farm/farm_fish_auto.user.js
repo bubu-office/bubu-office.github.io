@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         礦石鎮多人版 自動釣魚
 // @namespace    kanna.farm
-// @version      0.5.0
+// @version      0.6.0
 // @description  站到水邊、裝備釣魚竿後開啟：自動拋竿、偵測上鉤、拉竿、重複。v0.3：降低上鉤門檻、擴大監看範圍、連續變化也判定。v0.2：上鉤偵測改為每竿自動校準當地畫面噪音（水面動畫、天氣、NPC），用瞬間變化尖峰判斷，不用手調門檻。
 // @match        https://farm.lakkev.com/play*
 // @run-at       document-start
@@ -10,6 +10,41 @@
 
 (() => {
   'use strict';
+
+  // ---------- 體力/疲勞：攔 WebAssembly.Memory 讀遊戲記憶體（mp.js 同一招） ----------
+  let wasmMemory = null;
+  const OrigMemory = WebAssembly.Memory;
+  WebAssembly.Memory = function (desc) {
+    const m = new OrigMemory(desc);
+    if (!wasmMemory) wasmMemory = m;
+    return m;
+  };
+  WebAssembly.Memory.prototype = OrigMemory.prototype;
+
+  let boxAt = null;
+  function findBox() {
+    if (!wasmMemory) return null;
+    const v = new Uint32Array(wasmMemory.buffer);
+    if (boxAt != null && v[boxAt / 4] === 0x3142504d) return boxAt;
+    const known = Number(localStorage.getItem('a4nj.mp.box'));
+    if (known && v[known / 4] === 0x3142504d) { boxAt = known; return boxAt; }
+    for (let i = 0; i < v.length; i++) {
+      if (v[i] === 0x3142504d && v[i + 1] > 0 && v[i + 1] < 0x7fffffff) { boxAt = i * 4; return boxAt; }
+    }
+    return null;
+  }
+  function readStamina() {
+    try {
+      const box = findBox();
+      if (box == null) return null;
+      const v = new Uint32Array(wasmMemory.buffer);
+      const game = v[box / 4 + 0x50 / 4] >>> 0;
+      if (game < 0x02000000 || game >= 0x0203f000) return null;
+      const ewram = box - 0x3ff00;
+      const bits = v[(ewram + (game - 0x02000000) + 0x1bd8 + 0x44) / 4] >>> 0;
+      return { stamina: (bits >>> 7) & 0xff, max: 150 + (bits & 15) * 10, fatigue: (bits >>> 16) & 0x7f };
+    } catch (e) { return null; }
+  }
 
   // ---------- 擷取遊戲畫面（240x160 RGBA） ----------
   // 模擬器每格用 texImage2D 把畫面交給 WebGL（steady.js 同一招），在這裡複製一份。
@@ -85,15 +120,61 @@
     panel.style.cssText = 'position:fixed;right:10px;top:10px;z-index:99999;background:rgba(20,24,32,.92);color:#fff;' +
       'font:13px/1.5 system-ui,sans-serif;padding:10px 12px;border-radius:10px;min-width:190px;box-shadow:0 2px 12px rgba(0,0,0,.4)';
     panel.innerHTML =
-      '<div style="font-weight:700;margin-bottom:6px">🎣 自動釣魚 v0.5</div>' +
+      '<div data-f="head" style="font-weight:700;margin-bottom:6px;cursor:move;user-select:none;display:flex;justify-content:space-between;align-items:center">' +
+      '<span>🎣 自動釣魚 v0.6</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
+      '<div data-f="body">' +
       '<div data-f="status">待機</div>' +
       '<div data-f="count">拋竿 0／上鉤 0</div>' +
       '<label style="display:block;margin-top:6px">最多拋竿 <input data-f="max" type="number" value="50" min="1" style="width:56px"></label>' +
       '<div style="margin-top:8px;display:flex;gap:6px">' +
       '<button data-f="toggle" style="flex:1;padding:6px;cursor:pointer">開始</button>' +
       '<button data-f="shot" style="padding:6px;cursor:pointer">存畫面</button></div>' +
-      '<div style="opacity:.65;font-size:11px;margin-top:6px">先站到水邊、裝備釣魚竿再開始</div>';
+      '<div data-f="stam" style="margin-top:6px">體力 --/--　疲勞 --</div>' +
+      '<div style="height:7px;background:#333;border-radius:4px;overflow:hidden"><div data-f="stambar" style="height:100%;width:0;background:#5ac85a"></div></div>' +
+      '<label style="display:block;margin-top:5px"><input data-f="autostop" type="checkbox" checked> 體力≤10 自動停</label>' +
+      '<div style="opacity:.65;font-size:11px;margin-top:6px">先站到水邊、裝備釣魚竿再開始</div></div>';
     document.body.appendChild(panel);
+    try {
+      const pos = JSON.parse(localStorage.getItem('fishPanelPos') || 'null');
+      if (pos) { panel.style.left = pos.x + 'px'; panel.style.top = pos.y + 'px'; panel.style.right = 'auto'; }
+    } catch (e) {}
+    panel.querySelector('[data-f=fold]').onclick = (e) => {
+      const b = panel.querySelector('[data-f=body]');
+      const folded = b.style.display === 'none';
+      b.style.display = folded ? '' : 'none';
+      e.target.textContent = folded ? '−' : '+';
+      e.target.blur();
+    };
+    panel.querySelector('[data-f=head]').addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) return;
+      const r = panel.getBoundingClientRect();
+      const dx = e.clientX - r.left, dy = e.clientY - r.top;
+      const move = (ev) => {
+        panel.style.left = Math.max(0, Math.min(innerWidth - 60, ev.clientX - dx)) + 'px';
+        panel.style.top = Math.max(0, Math.min(innerHeight - 30, ev.clientY - dy)) + 'px';
+        panel.style.right = 'auto';
+      };
+      const up = () => {
+        removeEventListener('pointermove', move);
+        removeEventListener('pointerup', up);
+        const r2 = panel.getBoundingClientRect();
+        try { localStorage.setItem('fishPanelPos', JSON.stringify({ x: r2.left, y: r2.top })); } catch (err) {}
+      };
+      addEventListener('pointermove', move);
+      addEventListener('pointerup', up);
+    });
+    setInterval(() => {
+      const st = readStamina();
+      const el = panel.querySelector('[data-f=stam]');
+      const bar = panel.querySelector('[data-f=stambar]');
+      if (!el) return;
+      if (st) {
+        el.textContent = `體力 ${st.stamina}/${st.max}　疲勞 ${st.fatigue}/100`;
+        bar.style.width = Math.min(100, st.stamina / st.max * 100) + '%';
+        bar.style.background = st.stamina <= 20 ? '#e05252' : st.stamina <= 50 ? '#e0b252' : '#5ac85a';
+        state.stamina = st;
+      } else el.textContent = '體力 --（進遊戲後顯示）';
+    }, 600);
     statusEl = panel.querySelector('[data-f=status]');
     countEl = panel.querySelector('[data-f=count]');
     panel.querySelector('[data-f=toggle]').onclick = (e) => {
@@ -142,14 +223,25 @@
     paint();
 
     while (state.running && state.casts < state.maxCasts) {
+      const autoStop = panel && panel.querySelector('[data-f=autostop]')?.checked;
+      if (autoStop && state.stamina && state.stamina.stamina <= 10) { stop('體力太低，自動停止'); break; }
       // 拋竿
       state.status = '拋竿';
       state.peakDiff = 0;
       paint();
-      await pressB();
+      // 拋竿並確認真的拋出去：按完看畫面有沒有拋竿動作的大變化，沒有就重按（最多 3 次）
+      // （釣中收進背包後對話還沒關完就按 B，會被對話吃掉，之前就是這樣卡在等上鉤）
+      let casted = false;
+      for (let tryN = 0; tryN < 3 && state.running && !casted; tryN++) {
+        const before = frame ? new Uint32Array(frame) : null;
+        await pressB();
+        await sleep(750);
+        if (before && frame && diffCount(before, frame) > 60) casted = true;
+        else { state.status = '拋竿沒成功，重按…'; paint(); await sleep(600); }
+      }
       state.casts++;
       paint();
-      await sleep(1600); // 等拋竿動作完成、浮標落水
+      await sleep(1100); // 等浮標落水
       if (!state.running) break;
       if (!frame) { stop('畫面擷取中斷'); break; }
 
@@ -208,10 +300,11 @@
         state.bites++;
         state.status = '上鉤！拉竿';
         paint();
-        await sleep(400);
-        await sleep(2200);       // 等釣起/收進背包的動作與訊息
-        await press('KeyX');     // 若有「釣到了」對話，按 A 關掉（沒對話時是調查，站在水邊通常無害）
-        await sleep(700);
+        await sleep(2600);       // 等釣起動畫
+        await press('KeyX');     // 關「釣到了」對話/把魚收進背包
+        await sleep(900);
+        await press('KeyX');     // 再按一次確保對話全關（沒對話時站在水邊調查通常無害）
+        await sleep(900);
       } else {
         state.status = '太久沒上鉤，收竿重拋';
         paint();
