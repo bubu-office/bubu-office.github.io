@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         礦石鎮多人版 自動釣魚
 // @namespace    kanna.farm
-// @version      1.5.0
+// @version      1.6.0
 // @description  站到水邊、裝備釣魚竿後開啟：自動拋竿、偵測上鉤、拉竿、重複。v0.3：降低上鉤門檻、擴大監看範圍、連續變化也判定。v0.2：上鉤偵測改為每竿自動校準當地畫面噪音（水面動畫、天氣、NPC），用瞬間變化尖峰判斷，不用手調門檻。
 // @match        https://farm.lakkev.com/play*
 // @run-at       document-start
@@ -171,7 +171,7 @@
       'font:13px/1.5 system-ui,sans-serif;padding:10px 12px;border-radius:10px;min-width:190px;box-shadow:0 2px 12px rgba(0,0,0,.4)';
     panel.innerHTML =
       '<div data-f="head" style="font-weight:700;margin-bottom:6px;cursor:move;user-select:none;display:flex;justify-content:space-between;align-items:center">' +
-      '<span>🎣 自動釣魚 v1.5</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
+      '<span>🎣 自動釣魚 v1.6</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
       '<div data-f="body">' +
       '<div data-f="status">待機</div>' +
       '<div data-f="count">拋竿 0／上鉤 0</div>' +
@@ -419,7 +419,8 @@
           await sleep(220);
           if (before && frame) maxD = Math.max(maxD, diffCount(before, frame));
         }
-        if (maxD > 170) casted = true; // 拋竿動作是大變化；水面/待機動畫到不了
+        state.lastCastDiff = maxD;
+        if (maxD > 85) casted = true;
         else { state.status = '拋竿沒成功，重按…'; paint(); await sleep(600); }
       }
       state.casts++;
@@ -471,7 +472,8 @@
           if (++tick % 12 === 0) paint();
           hot = d >= Math.max(14, noise * 1.5 + 7) ? hot + 1 : 0;
           const whiteJump = whiteCount(f) - whiteBase;
-          if (whiteJump >= 35 || d >= spike) { // 驚嘆號泡泡出現，或超大變化尖峰
+          if (whiteJump >= 35 || d >= spike) {
+            state.lastTrigger = `白泡+${whiteJump}（基準${whiteBase}）變化${d}／門檻${Math.round(spike)} 噪音${noise}`;
             clearTimeout(timer); clearInterval(stopCheck); watcher = null;
             document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyZ', bubbles: true, cancelable: true }));
             setTimeout(() => document.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyZ', bubbles: true, cancelable: true })), 90);
@@ -484,7 +486,7 @@
 
       if (bit) {
         state.bites++;
-        state.status = '上鉤！拉竿';
+        state.status = '上鉤！拉竿 ' + (state.lastTrigger || '');
         paint();
         await sleep(2600);       // 等釣起動畫
         await press('KeyX');     // 關「釣到了」對話
