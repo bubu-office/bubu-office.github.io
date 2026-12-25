@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         礦石鎮多人版 自動釣魚
 // @namespace    kanna.farm
-// @version      0.8.0
+// @version      1.1.0
 // @description  站到水邊、裝備釣魚竿後開啟：自動拋竿、偵測上鉤、拉竿、重複。v0.3：降低上鉤門檻、擴大監看範圍、連續變化也判定。v0.2：上鉤偵測改為每竿自動校準當地畫面噪音（水面動畫、天氣、NPC），用瞬間變化尖峰判斷，不用手調門檻。
 // @match        https://farm.lakkev.com/play*
 // @run-at       document-start
@@ -65,6 +65,21 @@
       const ewram = box - 0x3ff00;
       const bits = v[(ewram + (game - 0x02000000) + 0x1bd8 + 0x44) / 4] >>> 0;
       return { stamina: (bits >>> 7) & 0xff, max: 150 + (bits & 15) * 10, fatigue: (bits >>> 16) & 0x7f };
+    } catch (e) { return null; }
+  }
+
+  // 自己的位置（信箱 +0x58 地圖、+0x5c/+0x5e 座標、+0x60 方向，mp.js selfState 同一招）
+  function readPos() {
+    try {
+      const box = findBox();
+      if (box == null) return null;
+      const dv = new DataView(wasmMemory.buffer);
+      return {
+        map: dv.getUint16(box + 0x58, true),
+        x: dv.getInt16(box + 0x5c, true),
+        y: dv.getInt16(box + 0x5e, true),
+        dir: dv.getUint8(box + 0x60),
+      };
     } catch (e) { return null; }
   }
 
@@ -143,7 +158,7 @@
       'font:13px/1.5 system-ui,sans-serif;padding:10px 12px;border-radius:10px;min-width:190px;box-shadow:0 2px 12px rgba(0,0,0,.4)';
     panel.innerHTML =
       '<div data-f="head" style="font-weight:700;margin-bottom:6px;cursor:move;user-select:none;display:flex;justify-content:space-between;align-items:center">' +
-      '<span>🎣 自動釣魚 v0.8</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
+      '<span>🎣 自動釣魚 v1.1</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
       '<div data-f="body">' +
       '<div data-f="status">待機</div>' +
       '<div data-f="count">拋竿 0／上鉤 0</div>' +
@@ -151,6 +166,12 @@
       '<div style="margin-top:8px;display:flex;gap:6px">' +
       '<button data-f="toggle" style="flex:1;padding:6px;cursor:pointer">開始</button>' +
       '<button data-f="shot" style="padding:6px;cursor:pointer">存畫面</button></div>' +
+      '<button data-f="save" style="width:100%;margin-top:6px;padding:7px;cursor:pointer">💾 一鍵存檔</button>' +
+      '<button data-f="sell" style="width:100%;margin-top:6px;padding:7px;cursor:pointer">📦 自動賣貨（站出貨箱前）</button>' +
+      '<div style="display:flex;gap:6px;margin-top:6px">' +
+      '<button data-f="rec" style="flex:1;padding:6px;cursor:pointer">⏺ 錄路線</button>' +
+      '<button data-f="gobox" style="flex:1;padding:6px;cursor:pointer">🧭 回出貨箱賣</button>' +
+      '<button data-f="gofish" style="flex:1;padding:6px;cursor:pointer">🎣 回釣點</button></div>' +
       '<div data-f="stam" style="margin-top:6px">體力 --/--　疲勞 --</div>' +
       '<div style="height:7px;background:#333;border-radius:4px;overflow:hidden"><div data-f="stambar" style="height:100%;width:0;background:#5ac85a"></div></div>' +
       '<label style="display:block;margin-top:5px"><input data-f="autostop" type="checkbox" checked> 體力≤10 自動停</label>' +
@@ -207,6 +228,119 @@
       e.target.blur();
     };
     panel.querySelector('[data-f=shot]').onclick = (e) => { saveShot(); e.target.blur(); };
+    panel.querySelector('[data-f=sell]').onclick = async (e) => {
+      e.target.blur();
+      if (state.selling) { state.selling = false; return; }
+      state.selling = true;
+      e.target.textContent = '📦 賣貨中…按我停止';
+      let sold = 0, idle = 0;
+      // 快捷翻物品：按住 A(L) + X(A鍵) 把背包物品翻到手上，再按 X 丟進面前的出貨箱
+      // 工具不在背包物品裡、也賣不了，不用辨認
+      while (state.selling && sold < 60 && idle < 3) {
+        const before = frame ? new Uint32Array(frame) : null;
+        document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyA', bubbles: true, cancelable: true }));
+        await sleep(160);
+        await press('KeyX', 140);
+        document.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyA', bubbles: true, cancelable: true }));
+        await sleep(650);
+        await press('KeyX', 140); // 丟進出貨箱
+        await sleep(750);
+        sold++;
+        state.status = `自動賣貨：第 ${sold} 件`;
+        paint();
+        if (before && frame && diffCount(before, frame) < 25) idle++; else idle = 0;
+      }
+      state.selling = false;
+      e.target.textContent = '📦 自動賣貨（站出貨箱前）';
+      state.status = `賣貨結束：共丟 ${sold} 件（背包空了或手動停止）`;
+      paint();
+    };
+    // 路線錄製/重播：錄一次「釣點→出貨箱」走法，之後照座標閉迴路走回去
+    let route = [];
+    try { route = JSON.parse(localStorage.getItem('fishRoute') || '[]'); } catch (e) {}
+    let recording = null;
+    panel.querySelector('[data-f=rec]').onclick = (e) => {
+      e.target.blur();
+      if (recording) {
+        clearInterval(recording); recording = null;
+        try { localStorage.setItem('fishRoute', JSON.stringify(route)); } catch (err) {}
+        e.target.textContent = '⏺ 錄路線';
+        state.status = `路線錄好：${route.length} 個點（釣點→出貨箱）`;
+        paint();
+        return;
+      }
+      route = [];
+      e.target.textContent = '⏹ 錄製中…走去出貨箱後按我';
+      state.status = '錄路線中：從釣點走到出貨箱前面、面向箱子';
+      paint();
+      recording = setInterval(() => {
+        const p = readPos();
+        if (!p) return;
+        const last = route[route.length - 1];
+        if (!last || last.map !== p.map || Math.hypot(p.x - last.x, p.y - last.y) > 10) route.push(p);
+      }, 180);
+    };
+    const holdKey = (code, on) => document.dispatchEvent(new KeyboardEvent(on ? 'keydown' : 'keyup', { code, bubbles: true, cancelable: true }));
+    async function walkRoute(points, label) {
+      if (!points.length) { state.status = '還沒錄路線：先按「錄路線」走一次'; paint(); return false; }
+      state.walking = true;
+      for (const wp of points) {
+        if (!state.walking) break;
+        const deadline = Date.now() + 9000;
+        while (state.walking && Date.now() < deadline) {
+          const p = readPos();
+          if (!p) break;
+          if (p.map !== wp.map) { await sleep(500); continue; } // 換地圖中，等座標更新
+          const dx = wp.x - p.x, dy = wp.y - p.y;
+          if (Math.hypot(dx, dy) <= 7) break;
+          const keys = [];
+          if (Math.abs(dx) > 5) keys.push(dx > 0 ? 'ArrowRight' : 'ArrowLeft');
+          if (Math.abs(dy) > 5) keys.push(dy > 0 ? 'ArrowDown' : 'ArrowUp');
+          keys.push('KeyS'); // 跑
+          keys.forEach((k) => holdKey(k, true));
+          await sleep(240);
+          keys.forEach((k) => holdKey(k, false));
+          await sleep(40);
+        }
+      }
+      state.walking = false;
+      state.status = label;
+      paint();
+      return true;
+    }
+    panel.querySelector('[data-f=gobox]').onclick = async (e) => {
+      e.target.blur();
+      if (state.walking) { state.walking = false; return; }
+      if (await walkRoute(route, '到出貨箱了，開始賣貨')) {
+        await sleep(500);
+        panel.querySelector('[data-f=sell]').click();
+      }
+    };
+    panel.querySelector('[data-f=gofish]').onclick = async (e) => {
+      e.target.blur();
+      if (state.walking) { state.walking = false; return; }
+      await walkRoute([...route].reverse(), '回到釣點了');
+    };
+    panel.querySelector('[data-f=save]').onclick = async (e) => {
+      e.target.blur();
+      const box = findBox();
+      if (box == null || !wasmMemory) { state.status = '存檔失敗：還沒找到遊戲記憶體（先進遊戲）'; paint(); return; }
+      const v = new Uint32Array(wasmMemory.buffer);
+      const before = v[(box + 0x3c) / 4];
+      new Uint8Array(wasmMemory.buffer)[box + 0x54] = 1; // 信箱 +0x54：請遊戲在安全時機存檔（mp.js requestSave 同一招）
+      state.status = '存檔中…';
+      paint();
+      for (let i = 0; i < 60; i++) {
+        await sleep(200);
+        if (v[(box + 0x3c) / 4] !== before) {
+          state.status = '已存檔 ' + new Date().toLocaleTimeString('zh-TW', { hour12: false });
+          paint();
+          return;
+        }
+      }
+      state.status = '存檔沒完成（對話/選單中存不了，關掉再按）';
+      paint();
+    };
   }
   function paint() {
     if (!statusEl) return;
