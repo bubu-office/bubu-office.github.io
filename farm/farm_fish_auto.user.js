@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         礦石鎮多人版 自動釣魚
 // @namespace    kanna.farm
-// @version      0.3.0
+// @version      0.4.0
 // @description  站到水邊、裝備釣魚竿後開啟：自動拋竿、偵測上鉤、拉竿、重複。v0.3：降低上鉤門檻、擴大監看範圍、連續變化也判定。v0.2：上鉤偵測改為每竿自動校準當地畫面噪音（水面動畫、天氣、NPC），用瞬間變化尖峰判斷，不用手調門檻。
 // @match        https://farm.lakkev.com/play*
 // @run-at       document-start
@@ -15,6 +15,7 @@
   // 模擬器每格用 texImage2D 把畫面交給 WebGL（steady.js 同一招），在這裡複製一份。
   const W = 240, H = 160;
   let frame = null; // Uint32Array(W*H)，最新一格
+  let watcher = null; // 上鉤監看回呼（每格畫面呼叫）
   let frameAt = 0;
   const origGetContext = HTMLCanvasElement.prototype.getContext;
   HTMLCanvasElement.prototype.getContext = function (...args) {
@@ -31,6 +32,7 @@
             if (!frame) frame = new Uint32Array(W * H);
             frame.set(view);
             frameAt = performance.now();
+            if (watcher) watcher(frame); // 每格畫面都檢查上鉤，不等輪詢
           }
         } catch (e) { /* 擷取失敗不影響遊戲 */ }
         return raw.apply(gl, t);
@@ -83,7 +85,7 @@
     panel.style.cssText = 'position:fixed;right:10px;top:10px;z-index:99999;background:rgba(20,24,32,.92);color:#fff;' +
       'font:13px/1.5 system-ui,sans-serif;padding:10px 12px;border-radius:10px;min-width:190px;box-shadow:0 2px 12px rgba(0,0,0,.4)';
     panel.innerHTML =
-      '<div style="font-weight:700;margin-bottom:6px">🎣 自動釣魚 v0.3</div>' +
+      '<div style="font-weight:700;margin-bottom:6px">🎣 自動釣魚 v0.4</div>' +
       '<div data-f="status">待機</div>' +
       '<div data-f="count">拋竿 0／上鉤 0</div>' +
       '<label style="display:block;margin-top:6px">最多拋竿 <input data-f="max" type="number" value="50" min="1" style="width:56px"></label>' +
@@ -166,7 +168,7 @@
         prev = new Uint32Array(frame);
       }
       samples.sort((a, b) => a - b);
-      const noise = samples.length ? samples[Math.floor(samples.length * 0.9)] : 0; // p90
+      const noise = samples.length ? samples[Math.floor(samples.length * 0.6)] : 0; // p60，避免拋竿水花污染
       const spike = Math.max(26, noise * 2 + 14);
       state.noise = noise;
       state.spike = Math.round(spike);
@@ -176,29 +178,37 @@
       state.status = '等魚上鉤…';
       paint();
 
-      let hot = 0;
-      while (state.running && Date.now() < deadline) {
-        await sleep(60);
-        if (!frame) continue;
-        const d = diffCount(prev, frame);
-        prev = new Uint32Array(frame);
-        state.lastDiff = d;
-        if (d > state.peakDiff) state.peakDiff = d;
-        paint();
-        if (d >= spike) { bit = true; break; }
-        // 驚嘆號停留期間畫面持續變化：連續 3 次高於噪音也算上鉤
-        hot = d >= Math.max(16, noise * 1.6 + 8) ? hot + 1 : 0;
-        if (hot >= 3) { bit = true; break; }
-      }
+      // 事件驅動：每一格畫面（約 60fps）都比對，尖峰一出現立刻拉竿，不等 60ms 輪詢
+      bit = await new Promise((resolve) => {
+        let prevF = new Uint32Array(frame);
+        let hot = 0, tick = 0;
+        const timer = setTimeout(() => { watcher = null; resolve(false); }, state.maxWaitSec * 1000);
+        const stopCheck = setInterval(() => {
+          if (!state.running) { clearTimeout(timer); clearInterval(stopCheck); watcher = null; resolve(false); }
+        }, 200);
+        watcher = (f) => {
+          const d = diffCount(prevF, f);
+          prevF = new Uint32Array(f);
+          state.lastDiff = d;
+          if (d > state.peakDiff) state.peakDiff = d;
+          if (++tick % 12 === 0) paint();
+          hot = d >= Math.max(14, noise * 1.5 + 7) ? hot + 1 : 0;
+          if (d >= spike || hot >= 4) {
+            clearTimeout(timer); clearInterval(stopCheck); watcher = null;
+            press('KeyZ', 220); // 先拉竿，再回報
+            resolve(true);
+          }
+        };
+      });
+      paint();
       if (!state.running) break;
 
       if (bit) {
         state.bites++;
         state.status = '上鉤！拉竿';
         paint();
-        await press('KeyZ', 220); // 拉竿（按久一點）
-        await sleep(250);
-        await press('KeyZ', 160); // 補按一次，確保收竿
+        await sleep(350);
+        await press('KeyZ', 140); // 補按一次，確保收竿
         await sleep(2200);       // 等釣起/收進背包的動作與訊息
         await press('KeyX');     // 若有「釣到了」對話，按 A 關掉（沒對話時是調查，站在水邊通常無害）
         await sleep(700);
