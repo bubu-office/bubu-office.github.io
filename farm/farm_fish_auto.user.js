@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         礦石鎮多人版 自動釣魚
 // @namespace    kanna.farm
-// @version      2.1.0
+// @version      2.2.0
 // @description  站到水邊、裝備釣魚竿後開啟：自動拋竿、偵測上鉤、拉竿、重複。v0.3：降低上鉤門檻、擴大監看範圍、連續變化也判定。v0.2：上鉤偵測改為每竿自動校準當地畫面噪音（水面動畫、天氣、NPC），用瞬間變化尖峰判斷，不用手調門檻。
 // @match        https://farm.lakkev.com/play*
 // @run-at       document-start
@@ -171,7 +171,7 @@
       'font:13px/1.5 system-ui,sans-serif;padding:10px 12px;border-radius:10px;min-width:190px;box-shadow:0 2px 12px rgba(0,0,0,.4)';
     panel.innerHTML =
       '<div data-f="head" style="font-weight:700;margin-bottom:6px;cursor:move;user-select:none;display:flex;justify-content:space-between;align-items:center">' +
-      '<span>🎣 自動釣魚 v2.1</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
+      '<span>🎣 自動釣魚 v2.2</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
       '<div data-f="body">' +
       '<div data-f="status">待機</div>' +
       '<div data-f="count">拋竿 0／上鉤 0</div>' +
@@ -188,6 +188,7 @@
       '<div data-f="stam" style="margin-top:6px">體力 --/--　疲勞 --</div>' +
       '<div style="height:7px;background:#333;border-radius:4px;overflow:hidden"><div data-f="stambar" style="height:100%;width:0;background:#5ac85a"></div></div>' +
       '<label style="display:block;margin-top:5px"><input data-f="autostop" type="checkbox" checked> 體力≤10 自動停</label>' +
+      '<div data-f="ship" style="margin-top:6px;font-size:12px;white-space:pre-line">出貨箱：--</div>' +
       '<div style="opacity:.65;font-size:11px;margin-top:6px">先站到水邊、裝備釣魚竿再開始</div></div>';
     document.body.appendChild(panel);
     try {
@@ -230,6 +231,11 @@
         bar.style.background = st.stamina <= 20 ? '#e05252' : st.stamina <= 50 ? '#e0b252' : '#5ac85a';
         state.stamina = st;
       } else el.textContent = !wasmMemory ? '體力 --（記憶體未攔到，重新整理頁面）' : '體力 --（進遊戲後顯示）';
+      const shipEl = panel.querySelector('[data-f=ship]');
+      const host = document.getElementById('ship');
+      if (shipEl) shipEl.textContent = host && host.textContent.trim()
+        ? '出貨箱：\n' + host.textContent.trim().replace(/\s+/g, ' ')
+        : '出貨箱：空的（或還沒讀到）';
     }, 600);
     statusEl = panel.querySelector('[data-f=status]');
     countEl = panel.querySelector('[data-f=count]');
