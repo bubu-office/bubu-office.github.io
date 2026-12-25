@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         礦石鎮多人版 自動釣魚
 // @namespace    kanna.farm
-// @version      1.7.0
+// @version      2.1.0
 // @description  站到水邊、裝備釣魚竿後開啟：自動拋竿、偵測上鉤、拉竿、重複。v0.3：降低上鉤門檻、擴大監看範圍、連續變化也判定。v0.2：上鉤偵測改為每竿自動校準當地畫面噪音（水面動畫、天氣、NPC），用瞬間變化尖峰判斷，不用手調門檻。
 // @match        https://farm.lakkev.com/play*
 // @run-at       document-start
@@ -171,7 +171,7 @@
       'font:13px/1.5 system-ui,sans-serif;padding:10px 12px;border-radius:10px;min-width:190px;box-shadow:0 2px 12px rgba(0,0,0,.4)';
     panel.innerHTML =
       '<div data-f="head" style="font-weight:700;margin-bottom:6px;cursor:move;user-select:none;display:flex;justify-content:space-between;align-items:center">' +
-      '<span>🎣 自動釣魚 v1.7</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
+      '<span>🎣 自動釣魚 v2.1</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
       '<div data-f="body">' +
       '<div data-f="status">待機</div>' +
       '<div data-f="count">拋竿 0／上鉤 0</div>' +
@@ -256,8 +256,16 @@
         await press('KeyX', 140);
         document.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyA', bubbles: true, cancelable: true }));
         await sleep(800);
+        const heldBefore = frame ? new Uint32Array(frame) : null;
         await press('KeyX', 320); // 丟進出貨箱（按久一點）
         await sleep(900);
+        // 垃圾（空罐/長靴/魚骨等）出貨箱不收、還舉在手上：畫面幾乎沒變就長按 X 把它丟地上，繼續下一件
+        if (heldBefore && frame && diffCount(heldBefore, frame) < 30) {
+          state.status = '這件是垃圾，丟地上';
+          paint();
+          await press('KeyX', 1100);
+          await sleep(800);
+        }
         sold++;
         state.status = `自動賣貨：第 ${sold} 件`;
         paint();
@@ -297,7 +305,15 @@
     async function walkRoute(points, label) {
       if (!points.length) { state.status = '還沒錄路線：先按「錄路線」走一次'; paint(); return false; }
       state.walking = true;
-      for (const wp of points) {
+      let held = new Set();
+      const setHeld = (want) => {
+        for (const k of held) if (!want.includes(k)) holdKey(k, false);
+        for (const k of want) if (!held.has(k)) holdKey(k, true);
+        held = new Set(want);
+      };
+      for (let wi = 0; wi < points.length; wi++) {
+        const wp = points[wi];
+        const isLast = wi === points.length - 1;
         if (!state.walking) break;
         const deadline = Date.now() + 9000;
         let best = 1e9, stuckSince = Date.now();
@@ -307,22 +323,47 @@
           if (p.map !== wp.map) { await sleep(500); continue; }
           const dx = wp.x - p.x, dy = wp.y - p.y;
           const dist = Math.hypot(dx, dy);
-          if (dist <= 12) break;
+          if (dist <= (isLast ? 4 : 12)) break; // 最後一點要精準站在箱前
           if (dist < best - 2) { best = dist; stuckSince = Date.now(); }
           else if (Date.now() - stuckSince > 3000) break; // 卡住就跳下一個點，不原地來回
           state.status = `尋路中 座標(${p.x},${p.y})→(${wp.x},${wp.y})`;
           paint();
-          // 只走一個軸（先走差距大的），短按避免衝過頭來回跑
+          // 按住不放連續走，方向變了才換鍵（不再連點）
+          const want = [];
+          if (Math.abs(dx) > 6) want.push(dx > 0 ? 'ArrowRight' : 'ArrowLeft');
+          if (Math.abs(dy) > 6) want.push(dy > 0 ? 'ArrowDown' : 'ArrowUp');
+          if (dist > 50 && !isLast) want.push('KeyS');
+          setHeld(want);
+          await sleep(130);
+        }
+      }
+      setHeld([]);
+      // 最後精修：小步點按慢慢蹭到定位，不衝過頭
+      const target = points[points.length - 1];
+      if (target) {
+        for (let i = 0; i < 40; i++) {
+          const p = readPos();
+          if (!p || p.map !== target.map) break;
+          const dx = target.x - p.x, dy = target.y - p.y;
+          if (Math.hypot(dx, dy) <= 3) break;
           const key = Math.abs(dx) >= Math.abs(dy)
             ? (dx > 0 ? 'ArrowRight' : 'ArrowLeft')
             : (dy > 0 ? 'ArrowDown' : 'ArrowUp');
           holdKey(key, true);
-          if (dist > 60) holdKey('KeyS', true);
-          await sleep(dist > 60 ? 200 : 110);
+          await sleep(55);
           holdKey(key, false);
-          holdKey('KeyS', false);
-          await sleep(60);
+          await sleep(130);
         }
+      }
+      if (points.length >= 2) {
+        const a = points[points.length - 2], b = points[points.length - 1];
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const face = Math.abs(dx) >= Math.abs(dy)
+          ? (dx > 0 ? 'ArrowRight' : 'ArrowLeft')
+          : (dy > 0 ? 'ArrowDown' : 'ArrowUp');
+        holdKey(face, true);
+        await sleep(90);
+        holdKey(face, false);
       }
       state.walking = false;
       state.status = label;
