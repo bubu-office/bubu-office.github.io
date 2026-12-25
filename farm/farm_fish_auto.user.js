@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         礦石鎮多人版 自動釣魚
 // @namespace    kanna.farm
-// @version      2.2.0
+// @version      2.3.0
 // @description  站到水邊、裝備釣魚竿後開啟：自動拋竿、偵測上鉤、拉竿、重複。v0.3：降低上鉤門檻、擴大監看範圍、連續變化也判定。v0.2：上鉤偵測改為每竿自動校準當地畫面噪音（水面動畫、天氣、NPC），用瞬間變化尖峰判斷，不用手調門檻。
 // @match        https://farm.lakkev.com/play*
 // @run-at       document-start
@@ -171,7 +171,7 @@
       'font:13px/1.5 system-ui,sans-serif;padding:10px 12px;border-radius:10px;min-width:190px;box-shadow:0 2px 12px rgba(0,0,0,.4)';
     panel.innerHTML =
       '<div data-f="head" style="font-weight:700;margin-bottom:6px;cursor:move;user-select:none;display:flex;justify-content:space-between;align-items:center">' +
-      '<span>🎣 自動釣魚 v2.2</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
+      '<span>🎣 自動釣魚 v2.3</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
       '<div data-f="body">' +
       '<div data-f="status">待機</div>' +
       '<div data-f="count">拋竿 0／上鉤 0</div>' +
@@ -189,6 +189,16 @@
       '<div style="height:7px;background:#333;border-radius:4px;overflow:hidden"><div data-f="stambar" style="height:100%;width:0;background:#5ac85a"></div></div>' +
       '<label style="display:block;margin-top:5px"><input data-f="autostop" type="checkbox" checked> 體力≤10 自動停</label>' +
       '<div data-f="ship" style="margin-top:6px;font-size:12px;white-space:pre-line">出貨箱：--</div>' +
+      '<div style="display:flex;gap:6px;margin-top:6px">' +
+      '<select data-f="pointname" style="flex:1;min-width:0">' +
+      '<option>出貨箱前</option><option>雞小屋門口</option><option>動物小屋門口</option><option>家門口</option>' +
+      '<option>釣點</option><option>雞舍飼料槽</option><option>牛舍飼料槽</option><option>海邊碼頭</option><option>礦場入口</option></select>' +
+      '<button data-f="savepoint" style="padding:6px;cursor:pointer">📍存座標</button></div>' +
+      '<div style="display:flex;gap:6px;margin-top:6px">' +
+      '<select data-f="gopoint" style="flex:1;min-width:0"></select>' +
+      '<button data-f="gopointbtn" style="padding:6px;cursor:pointer">🧭去這裡</button>' +
+      '<button data-f="copypoints" style="padding:6px;cursor:pointer">複製座標</button></div>' +
+      '<div data-f="pos" style="margin-top:4px;font-size:12px;opacity:.85">座標 --</div>' +
       '<div style="opacity:.65;font-size:11px;margin-top:6px">先站到水邊、裝備釣魚竿再開始</div></div>';
     document.body.appendChild(panel);
     try {
@@ -232,10 +242,30 @@
         state.stamina = st;
       } else el.textContent = !wasmMemory ? '體力 --（記憶體未攔到，重新整理頁面）' : '體力 --（進遊戲後顯示）';
       const shipEl = panel.querySelector('[data-f=ship]');
-      const host = document.getElementById('ship');
-      if (shipEl) shipEl.textContent = host && host.textContent.trim()
-        ? '出貨箱：\n' + host.textContent.trim().replace(/\s+/g, ' ')
-        : '出貨箱：空的（或還沒讀到）';
+      if (shipEl) {
+        const host = document.getElementById('ship');
+        let txt = host && host.textContent.trim() ? host.textContent.trim().replace(/\s+/g, ' ') : '';
+        if (!txt && wasmMemory) {
+          try {
+            const box = findBox();
+            const ewram = box - 0x3ff00;
+            const dv = new DataView(wasmMemory.buffer);
+            const DATA = ewram + 0x3f000;
+            if (dv.getUint32(DATA, true) === 0x3144504d) {
+              const at = DATA + 0x6d0;
+              const kinds = Math.min(dv.getUint8(at + 2), 40);
+              const value = dv.getUint32(at + 4, true);
+              const items = [];
+              for (let i = 0; i < kinds; i++) items.push(`物品${dv.getUint8(at + 8 + i)}×${dv.getUint16(at + 0x30 + i * 2, true)}`);
+              txt = value ? `${items.join('、')} 合計 ${value} G` : '空的';
+            }
+          } catch (e) {}
+        }
+        shipEl.textContent = '出貨箱：' + (txt || '還沒讀到（進遊戲後顯示）');
+      }
+      const posEl = panel.querySelector('[data-f=pos]');
+      const pNow = readPos();
+      if (posEl) posEl.textContent = pNow ? `座標 地圖${pNow.map} (${pNow.x},${pNow.y}) 方向${pNow.dir}` : '座標 --';
     }, 600);
     statusEl = panel.querySelector('[data-f=status]');
     countEl = panel.querySelector('[data-f=count]');
@@ -388,6 +418,40 @@
       e.target.blur();
       if (state.walking) { state.walking = false; return; }
       await walkRoute([...route].reverse(), '回到釣點了');
+    };
+    let points = {};
+    try { points = JSON.parse(localStorage.getItem('farmPoints') || '{}'); } catch (e) {}
+    const refreshPoints = () => {
+      const sel = panel.querySelector('[data-f=gopoint]');
+      sel.innerHTML = Object.keys(points).map((n) => `<option>${n}</option>`).join('') || '<option>（還沒存座標）</option>';
+    };
+    refreshPoints();
+    panel.querySelector('[data-f=savepoint]').onclick = (e) => {
+      e.target.blur();
+      const p = readPos();
+      if (!p) { state.status = '讀不到座標（先進遊戲）'; paint(); return; }
+      const name = panel.querySelector('[data-f=pointname]').value;
+      points[name] = p;
+      try { localStorage.setItem('farmPoints', JSON.stringify(points)); } catch (err) {}
+      refreshPoints();
+      state.status = `已存座標「${name}」地圖${p.map} (${p.x},${p.y})`;
+      paint();
+    };
+    panel.querySelector('[data-f=copypoints]').onclick = async (e) => {
+      e.target.blur();
+      const text = JSON.stringify(points);
+      try { await navigator.clipboard.writeText(text); state.status = '座標已複製，貼給環奈'; }
+      catch (err) { state.status = text; }
+      paint();
+    };
+    panel.querySelector('[data-f=gopointbtn]').onclick = async (e) => {
+      e.target.blur();
+      const name = panel.querySelector('[data-f=gopoint]').value;
+      const p = points[name];
+      if (!p) { state.status = '還沒存這個座標'; paint(); return; }
+      const cur = readPos();
+      if (!cur || cur.map !== p.map) { state.status = `「${name}」在地圖${p.map}，你現在在地圖${cur ? cur.map : '?'}，先走到同一張地圖`; paint(); return; }
+      await walkRoute([p], `到「${name}」了`);
     };
     panel.querySelector('[data-f=save]').onclick = async (e) => {
       e.target.blur();
