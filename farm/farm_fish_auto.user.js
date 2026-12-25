@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         礦石鎮多人版 自動釣魚
 // @namespace    kanna.farm
-// @version      2.3.0
+// @version      2.4.0
 // @description  站到水邊、裝備釣魚竿後開啟：自動拋竿、偵測上鉤、拉竿、重複。v0.3：降低上鉤門檻、擴大監看範圍、連續變化也判定。v0.2：上鉤偵測改為每竿自動校準當地畫面噪音（水面動畫、天氣、NPC），用瞬間變化尖峰判斷，不用手調門檻。
 // @match        https://farm.lakkev.com/play*
 // @run-at       document-start
@@ -171,7 +171,7 @@
       'font:13px/1.5 system-ui,sans-serif;padding:10px 12px;border-radius:10px;min-width:190px;box-shadow:0 2px 12px rgba(0,0,0,.4)';
     panel.innerHTML =
       '<div data-f="head" style="font-weight:700;margin-bottom:6px;cursor:move;user-select:none;display:flex;justify-content:space-between;align-items:center">' +
-      '<span>🎣 自動釣魚 v2.3</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
+      '<span>🎣 自動釣魚 v2.4</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
       '<div data-f="body">' +
       '<div data-f="status">待機</div>' +
       '<div data-f="count">拋竿 0／上鉤 0</div>' +
@@ -368,7 +368,7 @@
           const want = [];
           if (Math.abs(dx) > 6) want.push(dx > 0 ? 'ArrowRight' : 'ArrowLeft');
           if (Math.abs(dy) > 6) want.push(dy > 0 ? 'ArrowDown' : 'ArrowUp');
-          if (dist > 50 && !isLast) want.push('KeyS');
+          if (!isLast) want.push('KeyS'); // 全程跑步，最後精修才慢慢蹭
           setHeld(want);
           await sleep(130);
         }
@@ -426,6 +426,11 @@
       sel.innerHTML = Object.keys(points).map((n) => `<option>${n}</option>`).join('') || '<option>（還沒存座標）</option>';
     };
     refreshPoints();
+    panel.querySelectorAll('select').forEach((sel) => {
+      sel.addEventListener('pointerdown', (e) => e.stopPropagation());
+      sel.addEventListener('click', (e) => e.stopPropagation());
+      sel.addEventListener('keydown', (e) => e.stopPropagation());
+    });
     panel.querySelector('[data-f=savepoint]').onclick = (e) => {
       e.target.blur();
       const p = readPos();
@@ -434,6 +439,11 @@
       points[name] = p;
       try { localStorage.setItem('farmPoints', JSON.stringify(points)); } catch (err) {}
       refreshPoints();
+    panel.querySelectorAll('select').forEach((sel) => {
+      sel.addEventListener('pointerdown', (e) => e.stopPropagation());
+      sel.addEventListener('click', (e) => e.stopPropagation());
+      sel.addEventListener('keydown', (e) => e.stopPropagation());
+    });
       state.status = `已存座標「${name}」地圖${p.map} (${p.x},${p.y})`;
       paint();
     };
