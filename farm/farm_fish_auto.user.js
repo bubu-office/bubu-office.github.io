@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         礦石鎮多人版 自動釣魚
 // @namespace    kanna.farm
-// @version      2.7.0
+// @version      2.8.0
 // @description  站到水邊、裝備釣魚竿後開啟：自動拋竿、偵測上鉤、拉竿、重複。v0.3：降低上鉤門檻、擴大監看範圍、連續變化也判定。v0.2：上鉤偵測改為每竿自動校準當地畫面噪音（水面動畫、天氣、NPC），用瞬間變化尖峰判斷，不用手調門檻。
 // @match        https://farm.lakkev.com/play*
 // @run-at       document-start
@@ -171,7 +171,7 @@
       'font:13px/1.5 system-ui,sans-serif;padding:10px 12px;border-radius:10px;min-width:190px;box-shadow:0 2px 12px rgba(0,0,0,.4)';
     panel.innerHTML =
       '<div data-f="head" style="font-weight:700;margin-bottom:6px;cursor:move;user-select:none;display:flex;justify-content:space-between;align-items:center">' +
-      '<span>🎣 自動釣魚 v2.7</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
+      '<span>🎣 自動釣魚 v2.8</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
       '<div data-f="body">' +
       '<div data-f="status">待機</div>' +
       '<div data-f="count">拋竿 0／上鉤 0</div>' +
@@ -199,6 +199,12 @@
       '<button data-f="gopointbtn" style="padding:6px;cursor:pointer">🧭去這裡</button>' +
       '<button data-f="copypoints" style="padding:6px;cursor:pointer">複製座標</button></div>' +
       '<div data-f="pos" style="margin-top:4px;font-size:12px;opacity:.85">座標 --</div>' +
+      '<div style="display:flex;gap:6px;margin-top:6px;align-items:center">' +
+      '<span>錢</span><input data-f="moneynow" type="number" placeholder="目前金額" style="width:90px">' +
+      '<button data-f="moneyscan" style="padding:6px;cursor:pointer">找位置</button></div>' +
+      '<div style="display:flex;gap:6px;margin-top:6px;align-items:center">' +
+      '<span>改成</span><input data-f="moneytarget" type="number" value="30000" style="width:90px">' +
+      '<button data-f="moneywrite" style="padding:6px;cursor:pointer">寫入</button></div>' +
       '<div style="opacity:.65;font-size:11px;margin-top:6px">先站到水邊、裝備釣魚竿再開始</div></div>';
     document.body.appendChild(panel);
     try {
@@ -487,6 +493,37 @@
       const cur = readPos();
       if (!cur || cur.map !== p.map) { state.status = `「${name}」在地圖${p.map}，你現在在地圖${cur ? cur.map : '?'}，先走到同一張地圖`; paint(); return; }
       await walkRoute([p], `到「${name}」了`);
+    };
+    let moneyCands = null;
+    panel.querySelector('[data-f=moneyscan]').onclick = (e) => {
+      e.target.blur();
+      const val = Number(panel.querySelector('[data-f=moneynow]').value);
+      if (!val || !wasmMemory) { state.status = '先填目前金額、進遊戲'; paint(); return; }
+      const box = findBox();
+      const ewram = box - 0x3ff00;
+      const v = new Uint32Array(wasmMemory.buffer);
+      const found = [];
+      for (let i = ewram / 4; i < (ewram + 0x40000) / 4; i++) if (v[i] === val) found.push(i * 4);
+      if (!moneyCands) {
+        moneyCands = found;
+        state.status = `找到 ${found.length} 個候選。去花或賺一點錢，金額變了再填新金額按一次找位置`;
+      } else {
+        moneyCands = moneyCands.filter((a) => found.includes(a));
+        state.status = moneyCands.length
+          ? `金錢位置鎖定：${moneyCands.length} 個（${moneyCands.map((a) => '0x' + (a - ewram).toString(16)).join(',')}）`
+          : '候選被篩光了，重新找一次';
+        if (!moneyCands.length) moneyCands = null;
+      }
+      paint();
+    };
+    panel.querySelector('[data-f=moneywrite]').onclick = (e) => {
+      e.target.blur();
+      const target = Number(panel.querySelector('[data-f=moneytarget]').value);
+      if (!moneyCands || !moneyCands.length) { state.status = '還沒鎖定金錢位置，先找位置兩次'; paint(); return; }
+      const v = new Uint32Array(wasmMemory.buffer);
+      moneyCands.forEach((a) => { v[a / 4] = target; });
+      state.status = `已寫入金額 ${target} G（存檔後生效，別超過 3 萬太明顯）`;
+      paint();
     };
     panel.querySelector('[data-f=save]').onclick = async (e) => {
       e.target.blur();
