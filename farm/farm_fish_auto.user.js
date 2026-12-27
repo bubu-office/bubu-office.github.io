@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         礦石鎮多人版 自動釣魚
 // @namespace    kanna.farm
-// @version      2.11.0
+// @version      2.12.0
 // @description  站到水邊、裝備釣魚竿後開啟：自動拋竿、偵測上鉤、拉竿、重複。v0.3：降低上鉤門檻、擴大監看範圍、連續變化也判定。v0.2：上鉤偵測改為每竿自動校準當地畫面噪音（水面動畫、天氣、NPC），用瞬間變化尖峰判斷，不用手調門檻。
 // @match        https://farm.lakkev.com/play*
 // @run-at       document-start
@@ -171,7 +171,7 @@
       'font:12px/1.4 system-ui,sans-serif;padding:8px 10px;border-radius:10px;width:230px;max-width:230px;max-height:92vh;overflow-y:auto;box-sizing:border-box;box-shadow:0 2px 12px rgba(0,0,0,.4)';
     panel.innerHTML =
       '<div data-f="head" style="font-weight:700;margin-bottom:6px;cursor:move;user-select:none;display:flex;justify-content:space-between;align-items:center">' +
-      '<span>🎣 自動釣魚 v2.11</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
+      '<span>🎣 自動釣魚 v2.12</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
       '<div data-f="body">' +
       '<div data-f="status">待機</div>' +
       '<div data-f="count">拋竿 0／上鉤 0</div>' +
@@ -181,6 +181,8 @@
       '<button data-f="shot" style="padding:4px;cursor:pointer">存畫面</button></div>' +
       '<button data-f="save" style="width:100%;margin-top:6px;padding:5px;cursor:pointer">💾 一鍵存檔</button>' +
       '<button data-f="sell" style="width:100%;margin-top:6px;padding:5px;cursor:pointer">📦 自動賣貨（站出貨箱前）</button>' +
+      '<div style="display:flex;gap:6px;margin-top:6px;align-items:center"><span>背包</span><input data-f="bagcap" type="number" value="3" min="1" max="9" style="width:44px"><span>格</span>' +
+      '<button data-f="fullauto" style="flex:1;padding:5px;cursor:pointer">🔁 全自動（滿→賣→回釣點）</button></div>' +
       '<div style="display:flex;gap:6px;margin-top:6px">' +
       '<button data-f="rec" style="flex:1;padding:4px;cursor:pointer">⏺ 錄路線</button>' +
       '<button data-f="gobox" style="flex:1;padding:4px;cursor:pointer">🧭 回出貨箱賣</button>' +
@@ -450,6 +452,43 @@
       e.target.blur();
       if (state.walking) { state.walking = false; return; }
       await walkRoute([...route].reverse(), '回到釣點了');
+    };
+    // 全自動循環：釣到背包滿 -> 回出貨箱賣 -> 回釣點 -> 繼續。開始前背包先清空、路線先錄好。
+    panel.querySelector('[data-f=fullauto]').onclick = async (e) => {
+      e.target.blur();
+      if (state.fullAuto) { state.fullAuto = false; state.running = false; state.walking = false; state.selling = false; e.target.textContent = '🔁 全自動（滿→賣→回釣點）'; state.status = '全自動停止'; paint(); return; }
+      if (!route.length) { state.status = '還沒錄路線：先按「錄路線」從釣點走去出貨箱'; paint(); return; }
+      const cap = Math.max(1, +panel.querySelector('[data-f=bagcap]').value || 3);
+      state.fullAuto = true;
+      e.target.textContent = '⏹ 全自動中…按我停止';
+      const waitFor = async (cond, timeoutMs) => { const t0 = Date.now(); while (state.fullAuto && Date.now() - t0 < timeoutMs) { if (cond()) return true; await sleep(400); } return cond(); };
+      let cycle = 0;
+      while (state.fullAuto) {
+        cycle++;
+        state.maxCasts = 999; state.bites = 0; state.casts = 0;
+        state.status = `全自動第${cycle}輪：釣魚中（滿${cap}格去賣）`; paint();
+        start();
+        const full = await waitFor(() => state.bites >= cap || !state.running, 30 * 60 * 1000);
+        state.running = false;
+        await sleep(1500);
+        if (!state.fullAuto) break;
+        if (!full || state.bites < cap) { state.status = '全自動停：釣魚先停了（體力低或沒畫面）'; break; }
+        state.status = `背包滿了（${state.bites}件），回出貨箱`; paint();
+        panel.querySelector('[data-f=gobox]').click();
+        const soldDone = await waitFor(() => !state.walking && !state.selling, 5 * 60 * 1000);
+        await sleep(800);
+        if (!state.fullAuto) break;
+        if (!soldDone) { state.status = '全自動停：走去賣貨卡住，檢查路線'; break; }
+        state.status = '賣完了，回釣點'; paint();
+        panel.querySelector('[data-f=gofish]').click();
+        const backDone = await waitFor(() => !state.walking, 5 * 60 * 1000);
+        await sleep(800);
+        if (!state.fullAuto) break;
+        if (!backDone) { state.status = '全自動停：回釣點卡住，檢查路線'; break; }
+      }
+      state.fullAuto = false;
+      e.target.textContent = '🔁 全自動（滿→賣→回釣點）';
+      paint();
     };
     let points = {};
     try { points = JSON.parse(localStorage.getItem('farmPoints') || '{}'); } catch (e) {}
