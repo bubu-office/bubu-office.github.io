@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         礦石鎮多人版 自動釣魚
 // @namespace    kanna.farm
-// @version      2.14.0
+// @version      2.15.0
 // @description  站到水邊、裝備釣魚竿後開啟：自動拋竿、偵測上鉤、拉竿、重複。v0.3：降低上鉤門檻、擴大監看範圍、連續變化也判定。v0.2：上鉤偵測改為每竿自動校準當地畫面噪音（水面動畫、天氣、NPC），用瞬間變化尖峰判斷，不用手調門檻。
 // @match        https://farm.lakkev.com/play*
 // @run-at       document-start
@@ -171,7 +171,7 @@
       'font:12px/1.4 system-ui,sans-serif;padding:8px 10px;border-radius:10px;width:230px;max-width:230px;max-height:92vh;overflow-y:auto;box-sizing:border-box;box-shadow:0 2px 12px rgba(0,0,0,.4)';
     panel.innerHTML =
       '<div data-f="head" style="font-weight:700;margin-bottom:6px;cursor:move;user-select:none;display:flex;justify-content:space-between;align-items:center">' +
-      '<span>🎣 自動釣魚 v2.14</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
+      '<span>🎣 自動釣魚 v2.15</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
       '<div data-f="body">' +
       '<div data-f="status">待機</div>' +
       '<div data-f="count">拋竿 0／上鉤 0</div>' +
@@ -210,6 +210,8 @@
       '<button data-f="stamfill" style="padding:4px;cursor:pointer">⚡體力寫滿</button></div>' +
       '<div style="display:flex;gap:6px;margin-top:6px"><button data-f="tpsave" style="flex:1;padding:4px;cursor:pointer">📌存傳送點</button>' +
       '<button data-f="tpgo" style="flex:1;padding:4px;cursor:pointer">🌀傳送過去</button></div>' +
+      '<div style="display:flex;gap:6px;margin-top:6px"><button data-f="bagup" style="flex:1;padding:4px;cursor:pointer">🎒背包升9格</button>' +
+      '<button data-f="basket" style="flex:1;padding:4px;cursor:pointer">🧺生竹簍</button></div>' +
       '<div style="display:flex;gap:6px;margin-top:6px"><button data-f="snapA" style="flex:1;padding:4px;cursor:pointer">📸背包快照A</button>' +
       '<button data-f="snapB" style="flex:1;padding:4px;cursor:pointer">🔍比對B</button></div>' +
       '<div data-f="testout" style="margin-top:4px;font-size:11px;white-space:pre-wrap;word-break:break-all"></div>' +
@@ -476,11 +478,11 @@
         state.maxCasts = 999; state.bites = 0; state.casts = 0;
         state.status = `全自動第${cycle}輪：釣魚中（滿${cap}格去賣）`; paint();
         start();
-        const full = await waitFor(() => state.bites >= cap || state.bagFull || !state.running, 30 * 60 * 1000);
+        const full = await waitFor(() => state.bites >= cap || state.bagFull || state.bagInfo?.()?.full || !state.running, 30 * 60 * 1000);
         state.running = false;
         await sleep(1500);
         if (!state.fullAuto) break;
-        if (!full || (state.bites < cap && !state.bagFull)) { state.status = '全自動停：釣魚先停了（體力低或沒畫面）'; break; }
+        if (!full || (state.bites < cap && !state.bagFull && !state.bagInfo?.()?.full)) { state.status = '全自動停：釣魚先停了（體力低或沒畫面）'; break; }
         state.status = `背包滿了（${state.bites}件），回出貨箱`; paint();
         panel.querySelector('[data-f=gobox]').click();
         const soldDone = await waitFor(() => !state.walking && !state.selling, 5 * 60 * 1000);
@@ -532,6 +534,40 @@
       const diffs = [];
       for (let i = 0; i < 0x4000; i++) if (now[i] !== snapA.data[i]) diffs.push(`+0x${i.toString(16)}:${snapA.data[i]}→${now[i]}`);
       testOut(`變化 ${diffs.length} 處\n` + diffs.slice(0, 60).join(' '));
+    };
+    // 背包/竹簍（七緒 ROM 挖出，離線驗證，線上未驗）
+    const bagInfo = () => {
+      const g = gameBase(); if (!g) return null;
+      const dv = new DataView(wasmMemory.buffer);
+      const base = g.ewram + g.gameOff;
+      const cap = dv.getUint32(base + 0x1c38, true);
+      let used = 0; const ids = [];
+      for (let i = 0; i < Math.min(cap, 8); i++) { const id = dv.getUint8(base + 0x1c3c + i * 4 + 1); ids.push(id); if (id <= 0xaa) used++; }
+      const held = dv.getUint8(base + 0x1c2c);
+      return { cap, used, ids, held, full: used >= cap };
+    };
+    state.bagInfo = bagInfo;
+    panel.querySelector('[data-f=bagup]').onclick = (e) => {
+      e.target.blur();
+      const g = gameBase(); if (!g) { testOut('找不到遊戲結構'); return; }
+      const dv = new DataView(wasmMemory.buffer); const base = g.ewram + g.gameOff;
+      const oldCap = dv.getUint32(base + 0x1c38, true);
+      dv.setUint32(base + 0x1c38, 8, true);
+      dv.setUint32(base + 0x1c5c, 8, true);
+      for (let i = oldCap; i < 8; i++) { const at = base + 0x1c3c + i * 4; dv.setUint8(at, 0x0c); dv.setUint8(at + 1, 0xab); dv.setUint8(at + 2, 0); dv.setUint8(at + 3, 3); }
+      for (let i = oldCap; i < 8; i++) { const at = base + 0x1c60 + i * 2; dv.setUint8(at, 0x51); dv.setUint8(at + 1, 0); }
+      const info = bagInfo();
+      testOut(`背包已寫9格（容量${info.cap}，已用${info.used}）。開背包確認，存檔重登看還在不在`);
+    };
+    panel.querySelector('[data-f=basket]').onclick = (e) => {
+      e.target.blur();
+      const g = gameBase(); if (!g) { testOut('找不到遊戲結構'); return; }
+      const dv = new DataView(wasmMemory.buffer); const base = g.ewram + g.gameOff;
+      const held0 = dv.getUint8(base + 0x1c2c);
+      if (held0 !== 0x25 && held0 !== 0x24) { testOut('手上已經有東西，先放下再按，免得被蓋掉'); return; }
+      dv.setUint8(base + 0x1c2c, (held0 & 0xf0) | 4);
+      dv.setUint32(base + 0x1c1c, dv.getUint32(base + 0x1c1c, true) | 0x20, true);
+      testOut('竹簍已寫入手持槽。看手上/選單有沒有，存檔重登確認');
     };
     let points = {};
     try { points = JSON.parse(localStorage.getItem('farmPoints') || '{}'); } catch (e) {}
