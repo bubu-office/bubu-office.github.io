@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         礦石鎮多人版 自動釣魚
 // @namespace    kanna.farm
-// @version      2.9.0
+// @version      2.10.0
 // @description  站到水邊、裝備釣魚竿後開啟：自動拋竿、偵測上鉤、拉竿、重複。v0.3：降低上鉤門檻、擴大監看範圍、連續變化也判定。v0.2：上鉤偵測改為每竿自動校準當地畫面噪音（水面動畫、天氣、NPC），用瞬間變化尖峰判斷，不用手調門檻。
 // @match        https://farm.lakkev.com/play*
 // @run-at       document-start
@@ -171,7 +171,7 @@
       'font:13px/1.5 system-ui,sans-serif;padding:10px 12px;border-radius:10px;min-width:190px;box-shadow:0 2px 12px rgba(0,0,0,.4)';
     panel.innerHTML =
       '<div data-f="head" style="font-weight:700;margin-bottom:6px;cursor:move;user-select:none;display:flex;justify-content:space-between;align-items:center">' +
-      '<span>🎣 自動釣魚 v2.9</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
+      '<span>🎣 自動釣魚 v2.10</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
       '<div data-f="body">' +
       '<div data-f="status">待機</div>' +
       '<div data-f="count">拋竿 0／上鉤 0</div>' +
@@ -510,9 +510,11 @@
         state.status = `找到 ${found.length} 個候選。去花或賺一點錢，金額變了再填新金額按一次找位置`;
       } else {
         moneyCands = moneyCands.filter((a) => found.includes(a));
-        state.status = moneyCands.length
-          ? `金錢位置鎖定：${moneyCands.length} 個（${moneyCands.map((a) => '0x' + (a - ewram).toString(16)).join(',')}）`
-          : '候選被篩光了，重新找一次';
+        state.status = moneyCands.length === 1
+          ? `金錢位置鎖定：1 個（0x${(moneyCands[0] - ewram).toString(16)}），可以寫入`
+          : moneyCands.length > 1
+            ? `還剩 ${moneyCands.length} 個候選，還不能寫入。再花或賺一點讓金額變，填新金額再按找位置`
+            : '候選被篩光了，重新找一次';
         if (!moneyCands.length) moneyCands = null;
       }
       paint();
@@ -521,8 +523,10 @@
       e.target.blur();
       const target = Number(panel.querySelector('[data-f=moneytarget]').value);
       if (!moneyCands || !moneyCands.length) { state.status = '還沒鎖定金錢位置，先找位置兩次'; paint(); return; }
+      if (moneyCands.length !== 1) { state.status = `還剩 ${moneyCands.length} 個候選，已擋下寫入。再讓金額變一次，填新金額按找位置，剩 1 個才能寫`; paint(); return; }
+      if (Number.isNaN(target) || target < 0 || target > 30000) { state.status = '金額只能填 0–30000（開局補助就是 3 萬，不超過才不明顯）'; paint(); return; }
       const v = new Uint32Array(wasmMemory.buffer);
-      moneyCands.forEach((a) => { v[a / 4] = target; });
+      v[moneyCands[0] / 4] = target;
       state.status = `已寫入金額 ${target} G（存檔後生效，別超過 3 萬太明顯）`;
       paint();
     };
