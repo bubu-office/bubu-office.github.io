@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         礦石鎮多人版 自動釣魚
 // @namespace    kanna.farm
-// @version      2.12.0
+// @version      2.13.0
 // @description  站到水邊、裝備釣魚竿後開啟：自動拋竿、偵測上鉤、拉竿、重複。v0.3：降低上鉤門檻、擴大監看範圍、連續變化也判定。v0.2：上鉤偵測改為每竿自動校準當地畫面噪音（水面動畫、天氣、NPC），用瞬間變化尖峰判斷，不用手調門檻。
 // @match        https://farm.lakkev.com/play*
 // @run-at       document-start
@@ -171,7 +171,7 @@
       'font:12px/1.4 system-ui,sans-serif;padding:8px 10px;border-radius:10px;width:230px;max-width:230px;max-height:92vh;overflow-y:auto;box-sizing:border-box;box-shadow:0 2px 12px rgba(0,0,0,.4)';
     panel.innerHTML =
       '<div data-f="head" style="font-weight:700;margin-bottom:6px;cursor:move;user-select:none;display:flex;justify-content:space-between;align-items:center">' +
-      '<span>🎣 自動釣魚 v2.12</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
+      '<span>🎣 自動釣魚 v2.13</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
       '<div data-f="body">' +
       '<div data-f="status">待機</div>' +
       '<div data-f="count">拋竿 0／上鉤 0</div>' +
@@ -436,9 +436,12 @@
         holdKey(face, false);
       }
       state.walking = false;
-      state.status = label;
+      const pEnd = readPos();
+      const arrived = !target || (pEnd && pEnd.map === target.map && Math.hypot(target.x - pEnd.x, target.y - pEnd.y) <= 10);
+      state.lastWalkOk = arrived;
+      state.status = arrived ? label : `沒走到定位（差${pEnd && target ? Math.round(Math.hypot(target.x - pEnd.x, target.y - pEnd.y)) : '?'}），不亂丟`;
       paint();
-      return true;
+      return arrived;
     }
     panel.querySelector('[data-f=gobox]').onclick = async (e) => {
       e.target.blur();
@@ -468,23 +471,23 @@
         state.maxCasts = 999; state.bites = 0; state.casts = 0;
         state.status = `全自動第${cycle}輪：釣魚中（滿${cap}格去賣）`; paint();
         start();
-        const full = await waitFor(() => state.bites >= cap || !state.running, 30 * 60 * 1000);
+        const full = await waitFor(() => state.bites >= cap || state.bagFull || !state.running, 30 * 60 * 1000);
         state.running = false;
         await sleep(1500);
         if (!state.fullAuto) break;
-        if (!full || state.bites < cap) { state.status = '全自動停：釣魚先停了（體力低或沒畫面）'; break; }
+        if (!full || (state.bites < cap && !state.bagFull)) { state.status = '全自動停：釣魚先停了（體力低或沒畫面）'; break; }
         state.status = `背包滿了（${state.bites}件），回出貨箱`; paint();
         panel.querySelector('[data-f=gobox]').click();
         const soldDone = await waitFor(() => !state.walking && !state.selling, 5 * 60 * 1000);
         await sleep(800);
         if (!state.fullAuto) break;
-        if (!soldDone) { state.status = '全自動停：走去賣貨卡住，檢查路線'; break; }
+        if (!soldDone || !state.lastWalkOk) { state.status = '全自動停：沒走到出貨箱，沒亂丟。重錄路線再開'; break; }
         state.status = '賣完了，回釣點'; paint();
         panel.querySelector('[data-f=gofish]').click();
         const backDone = await waitFor(() => !state.walking, 5 * 60 * 1000);
         await sleep(800);
         if (!state.fullAuto) break;
-        if (!backDone) { state.status = '全自動停：回釣點卡住，檢查路線'; break; }
+        if (!backDone || !state.lastWalkOk) { state.status = '全自動停：沒走回釣點，重錄路線再開'; break; }
       }
       state.fullAuto = false;
       e.target.textContent = '🔁 全自動（滿→賣→回釣點）';
@@ -649,6 +652,7 @@
       return;
     }
     state.running = true;
+    state.bagFull = false;
     state.casts = 0;
     state.bites = 0;
     paint();
@@ -675,6 +679,15 @@
         if (maxD > 85) casted = true;
         else { state.status = '拋竿沒成功，重按…'; paint(); await sleep(600); }
       }
+      if (!casted) {
+        state.castFails = (state.castFails || 0) + 1;
+        state.status = `拋竿失敗第${state.castFails}次，關對話重試`;
+        paint();
+        await press('KeyX'); await sleep(600); await pressB(); await sleep(600);
+        if (state.castFails >= 5) { stop('拋竿一直失敗：檢查手上是不是舉著東西/背包滿/沒裝釣竿'); break; }
+        continue;
+      }
+      state.castFails = 0;
       state.casts++;
       paint();
       await sleep(1100); // 等浮標落水
@@ -743,8 +756,16 @@
         await sleep(2600);       // 等釣起動畫
         await press('KeyX');     // 關「釣到了」對話
         await sleep(900);
-        await pressB();          // Z：把手上舉著的魚收進背包（不收的話下一竿的 Z 會變成收魚、不是拋竿）
+        const heldFrame = frame ? new Uint32Array(frame) : null;
+        await pressB();          // Z：把手上舉著的魚收進背包
         await sleep(900);
+        if (heldFrame && frame && diffCount(heldFrame, frame) < 25) {
+          // 收不進去=背包滿，東西還舉在手上
+          state.bagFull = true;
+          state.status = '背包滿了，東西收不進去';
+          paint();
+          break;
+        }
         await press('KeyX');     // 確保對話全關
         await sleep(700);
       } else {
