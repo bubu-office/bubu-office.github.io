@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         礦石鎮多人版 自動釣魚
 // @namespace    kanna.farm
-// @version      2.16.0
+// @version      2.19.0
 // @description  站到水邊、裝備釣魚竿後開啟：自動拋竿、偵測上鉤、拉竿、重複。v0.3：降低上鉤門檻、擴大監看範圍、連續變化也判定。v0.2：上鉤偵測改為每竿自動校準當地畫面噪音（水面動畫、天氣、NPC），用瞬間變化尖峰判斷，不用手調門檻。
 // @match        https://farm.lakkev.com/play*
 // @run-at       document-start
@@ -169,53 +169,36 @@
     panel = document.createElement('div');
     panel.style.cssText = 'position:fixed;right:10px;top:10px;z-index:99999;background:rgba(20,24,32,.92);color:#fff;' +
       'font:12px/1.4 system-ui,sans-serif;padding:8px 10px;border-radius:10px;width:230px;max-width:230px;max-height:92vh;overflow-y:auto;box-sizing:border-box;box-shadow:0 2px 12px rgba(0,0,0,.4)';
+    const btn = 'flex:1;padding:6px;cursor:pointer;border-radius:6px;border:1px solid #555;background:#2a3040;color:#fff';
+    const sec = 'margin-top:10px;font-size:11px;opacity:.6;letter-spacing:1px';
     panel.innerHTML =
-      '<div data-f="head" style="font-weight:700;margin-bottom:6px;cursor:move;user-select:none;display:flex;justify-content:space-between;align-items:center">' +
-      '<span>🎣 自動釣魚 v2.16</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
+      '<div data-f="head" style="font-weight:700;cursor:move;user-select:none;display:flex;justify-content:space-between;align-items:center">' +
+      '<span>🎣 自動釣魚 v2.19</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
       '<div data-f="body">' +
-      '<div data-f="status">待機</div>' +
-      '<div data-f="count">拋竿 0／上鉤 0</div>' +
-      '<label style="display:block;margin-top:6px">最多拋竿 <input data-f="max" type="number" value="50" min="1" style="width:56px"></label>' +
-      '<div style="margin-top:8px;display:flex;gap:6px">' +
-      '<button data-f="toggle" style="flex:1;padding:4px;cursor:pointer">開始</button>' +
-      '<button data-f="shot" style="padding:4px;cursor:pointer">存畫面</button></div>' +
-      '<button data-f="save" style="width:100%;margin-top:6px;padding:5px;cursor:pointer">💾 一鍵存檔</button>' +
-      '<button data-f="sell" style="width:100%;margin-top:6px;padding:5px;cursor:pointer">📦 自動賣貨（站出貨箱前）</button>' +
-      '<div style="display:flex;gap:6px;margin-top:6px;align-items:center"><span>背包</span><input data-f="bagcap" type="number" value="3" min="1" max="9" style="width:44px"><span>格</span>' +
-      '<button data-f="fullauto" style="flex:1;padding:5px;cursor:pointer">🔁 全自動（滿→賣→回釣點）</button></div>' +
-      '<div style="display:flex;gap:6px;margin-top:6px">' +
-      '<button data-f="rec" style="flex:1;padding:4px;cursor:pointer">⏺ 錄路線</button>' +
-      '<button data-f="gobox" style="flex:1;padding:4px;cursor:pointer">🧭 回出貨箱賣</button>' +
-      '<button data-f="gofish" style="flex:1;padding:4px;cursor:pointer">🎣 回釣點</button></div>' +
-      '<div data-f="stam" style="margin-top:6px">體力 --/--　疲勞 --</div>' +
-      '<div style="height:7px;background:#333;border-radius:4px;overflow:hidden"><div data-f="stambar" style="height:100%;width:0;background:#5ac85a"></div></div>' +
-      '<label style="display:block;margin-top:5px"><input data-f="autostop" type="checkbox" checked> 體力≤10 自動停</label>' +
-      '<div data-f="ship" style="margin-top:6px;font-size:11px;white-space:pre-wrap;word-break:break-all">出貨箱：--</div>' +
-      '<div style="display:flex;gap:6px;margin-top:6px">' +
-      '<select data-f="pointname" style="flex:1;min-width:0">' +
-      '<option>出貨箱前</option><option>雞小屋門口</option><option>動物小屋門口</option><option>家門口</option>' +
-      '<option>釣點</option><option>雞舍飼料槽</option><option>牛舍飼料槽</option><option>海邊碼頭</option><option>礦場入口</option></select>' +
-      '<button data-f="savepoint" style="padding:4px;cursor:pointer">📍存座標</button></div>' +
-      '<div style="display:flex;gap:6px;margin-top:6px">' +
-      '<select data-f="gopoint" style="flex:1;min-width:0"></select>' +
-      '<button data-f="gopointbtn" style="padding:4px;cursor:pointer">🧭去這裡</button>' +
-      '<button data-f="copypoints" style="padding:4px;cursor:pointer">複製座標</button></div>' +
-      '<div data-f="pos" style="margin-top:4px;font-size:12px;opacity:.85">座標 --</div>' +
-      '<div style="display:flex;gap:6px;margin-top:6px;align-items:center">' +
-      '<span>錢</span><input data-f="moneynow" type="number" placeholder="目前金額" style="width:90px">' +
-      '<button data-f="moneyscan" style="padding:4px;cursor:pointer">找位置</button></div>' +
-      '<div style="display:flex;gap:6px;margin-top:6px;align-items:center">' +
-      '<span>改成</span><input data-f="moneytarget" type="number" value="30000" style="width:90px">' +
-      '<button data-f="moneywrite" style="padding:4px;cursor:pointer">寫入</button>' +
-      '<button data-f="stamfill" style="padding:4px;cursor:pointer">⚡體力寫滿</button></div>' +
-      '<div style="display:flex;gap:6px;margin-top:6px"><button data-f="tpsave" style="flex:1;padding:4px;cursor:pointer">📌存傳送點</button>' +
-      '<button data-f="tpgo" style="flex:1;padding:4px;cursor:pointer">🌀傳送過去</button></div>' +
-      '<div style="display:flex;gap:6px;margin-top:6px"><button data-f="bagup" style="flex:1;padding:4px;cursor:pointer">🎒背包升5格</button>' +
-      '<button data-f="basket" style="flex:1;padding:4px;cursor:pointer">🧺生竹簍</button></div>' +
-      '<div style="display:flex;gap:6px;margin-top:6px"><button data-f="snapA" style="flex:1;padding:4px;cursor:pointer">📸背包快照A</button>' +
-      '<button data-f="snapB" style="flex:1;padding:4px;cursor:pointer">🔍比對B</button></div>' +
-      '<div data-f="testout" style="margin-top:4px;font-size:11px;white-space:pre-wrap;word-break:break-all"></div>' +
-      '<div style="opacity:.65;font-size:11px;margin-top:6px">先站到水邊、裝備釣魚竿再開始</div></div>';
+      '<div data-f="status" style="margin-top:6px">待機</div>' +
+      '<div data-f="count" style="opacity:.85">拋竿 0／上鉤 0</div>' +
+      '<div data-f="stam" style="margin-top:4px">體力 --/--　疲勞 --</div>' +
+      '<div style="height:6px;background:#333;border-radius:3px;overflow:hidden;margin-top:2px"><div data-f="stambar" style="height:100%;width:0;background:#5ac85a"></div></div>' +
+      '<div style="' + sec + '">釣魚</div>' +
+      '<div style="display:flex;gap:6px;margin-top:4px"><button data-f="toggle" style="' + btn + '">開始釣魚</button>' +
+      '<button data-f="fullauto" style="' + btn + '">🔁 全自動</button></div>' +
+      '<label style="display:block;margin-top:5px;opacity:.85"><input data-f="autostop" type="checkbox" checked> 體力≤10 自動停</label>' +
+      '<input data-f="max" type="hidden" value="999"><input data-f="bagcap" type="hidden" value="5">' +
+      '<div style="' + sec + '">賣貨</div>' +
+      '<div data-f="ship" style="margin-top:4px;font-size:11px;white-space:pre-wrap;word-break:break-all;opacity:.9">出貨箱：--</div>' +
+      '<button data-f="directsell" style="' + btn + ';width:100%;margin-top:4px">💰 背包直賣</button>' +
+      '<div style="' + sec + '">工具</div>' +
+      '<div style="display:flex;gap:6px;margin-top:4px"><button data-f="bagup" style="' + btn + '">🎒 背包5格</button>' +
+      '<button data-f="basket" style="' + btn + '">🧺 生竹簍</button></div>' +
+      '<div style="display:flex;gap:6px;margin-top:6px"><button data-f="save" style="' + btn + '">💾 存檔</button>' +
+      '<button data-f="stamfill" style="' + btn + '">⚡ 體力寫滿</button></div>' +
+      '<div style="' + sec + '">改錢</div>' +
+      '<div style="display:flex;gap:6px;margin-top:4px;align-items:center"><input data-f="moneynow" type="number" placeholder="目前金額" style="width:76px">' +
+      '<button data-f="moneyscan" style="' + btn + '">找位置</button></div>' +
+      '<div style="display:flex;gap:6px;margin-top:6px;align-items:center"><input data-f="moneytarget" type="number" value="30000" style="width:76px">' +
+      '<button data-f="moneywrite" style="' + btn + '">寫入</button></div>' +
+      '<div data-f="testout" style="margin-top:6px;font-size:11px;white-space:pre-wrap;word-break:break-all;color:#9fd89f"></div>' +
+      '</div>';
     document.body.appendChild(panel);
     try {
       const pos = JSON.parse(localStorage.getItem('fishPanelPos') || 'null');
@@ -292,182 +275,10 @@
       e.target.textContent = state.running ? '停止' : '開始';
       e.target.blur();
     };
-    panel.querySelector('[data-f=shot]').onclick = (e) => { saveShot(); e.target.blur(); };
-    panel.querySelector('[data-f=sell]').onclick = async (e) => {
-      e.target.blur();
-      if (state.selling) { state.selling = false; return; }
-      state.selling = true;
-      e.target.textContent = '📦 賣貨中…按我停止';
-      let sold = 0, idle = 0;
-      // 快捷翻物品：按住 A(L) + X(A鍵) 把背包物品翻到手上，再按 X 丟進面前的出貨箱
-      // 工具不在背包物品裡、也賣不了，不用辨認
-      while (state.selling && sold < 60 && idle < 3) {
-        const before = frame ? new Uint32Array(frame) : null;
-        document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyA', bubbles: true, cancelable: true }));
-        await sleep(160);
-        await press('KeyX', 140);
-        document.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyA', bubbles: true, cancelable: true }));
-        await sleep(800);
-        const heldBefore = frame ? new Uint32Array(frame) : null;
-        await press('KeyX', 320); // 丟進出貨箱（按久一點）
-        await sleep(900);
-        // 垃圾（空罐/長靴/魚骨等）出貨箱不收、還舉在手上：畫面幾乎沒變就長按 X 把它丟地上，繼續下一件
-        if (heldBefore && frame && diffCount(heldBefore, frame) < 30) {
-          state.status = '這件是垃圾，丟地上';
-          paint();
-          await press('KeyX', 1100);
-          await sleep(800);
-        }
-        sold++;
-        state.status = `自動賣貨：第 ${sold} 件`;
-        paint();
-        if (before && frame && diffCount(before, frame) < 25) idle++; else idle = 0;
-      }
-      state.selling = false;
-      e.target.textContent = '📦 自動賣貨（站出貨箱前）';
-      state.status = `賣貨結束：共丟 ${sold} 件（背包空了或手動停止）`;
-      paint();
-    };
-    // 路線錄製/重播：錄一次「釣點→出貨箱」走法，之後照座標閉迴路走回去
-    let route = [];
-    try { route = JSON.parse(localStorage.getItem('fishRoute') || '[]'); } catch (e) {}
-    let recording = null;
-    panel.querySelector('[data-f=rec]').onclick = (e) => {
-      e.target.blur();
-      if (recording) {
-        clearInterval(recording); recording = null;
-        try { localStorage.setItem('fishRoute', JSON.stringify(route)); } catch (err) {}
-        e.target.textContent = '⏺ 錄路線';
-        state.status = `路線錄好：${route.length} 個點（釣點→出貨箱）`;
-        paint();
-        return;
-      }
-      route = [];
-      e.target.textContent = '⏹ 錄製中…走去出貨箱後按我';
-      state.status = '錄路線中：從釣點走到出貨箱前面、面向箱子';
-      paint();
-      recording = setInterval(() => {
-        const p = readPos();
-        if (!p) return;
-        const last = route[route.length - 1];
-        if (!last || last.map !== p.map || Math.hypot(p.x - last.x, p.y - last.y) > 10) route.push(p);
-      }, 180);
-    };
-    // 讀使用者自己的改鍵設定（a4nj.keys），跑步鍵不一定是 S
-  const keyFor = (name, fallback) => {
-    try {
-      const m = JSON.parse(localStorage.getItem('a4nj.keys') || 'null');
-      if (m && typeof m[name] === 'string') return m[name];
-      if (m) for (const [code, n] of Object.entries(m)) if (n === name) return code;
-    } catch (e) {}
-    return fallback;
-  };
-  const RUN_KEY = keyFor('R', 'KeyS');
-  const holdKey = (code, on) => document.dispatchEvent(new KeyboardEvent(on ? 'keydown' : 'keyup', { code, bubbles: true, cancelable: true }));
-    async function walkRoute(points, label) {
-      if (!points.length) { state.status = '還沒錄路線：先按「錄路線」走一次'; paint(); return false; }
-      document.activeElement?.blur();
-      state.walking = true;
-      let held = new Set();
-      const setHeld = (want) => {
-        for (const k of held) if (!want.includes(k)) holdKey(k, false);
-        for (const k of want) if (!held.has(k)) holdKey(k, true);
-        held = new Set(want);
-      };
-      for (let wi = 0; wi < points.length; wi++) {
-        const wp = points[wi];
-        const isLast = wi === points.length - 1;
-        if (!state.walking) break;
-        const deadline = Date.now() + 9000;
-        let best = 1e9, stuckSince = Date.now();
-        while (state.walking && Date.now() < deadline) {
-          const p = readPos();
-          if (!p) break;
-          if (p.map !== wp.map) { await sleep(500); continue; }
-          const dx = wp.x - p.x, dy = wp.y - p.y;
-          const dist = Math.hypot(dx, dy);
-          if (dist <= (isLast ? 4 : 12)) break; // 最後一點要精準站在箱前
-          if (dist < best - 2) { best = dist; stuckSince = Date.now(); }
-          else if (Date.now() - stuckSince > 1300) {
-            // 撞到東西：側移繞開，左右交替試
-            setHeld([]);
-            state.sideFlip = !state.sideFlip;
-            const side = Math.abs(dx) >= Math.abs(dy)
-              ? (state.sideFlip ? 'ArrowUp' : 'ArrowDown')
-              : (state.sideFlip ? 'ArrowLeft' : 'ArrowRight');
-            state.status = '撞到東西，側移繞開…';
-            paint();
-            holdKey(side, true); holdKey(RUN_KEY, true);
-            await sleep(420);
-            holdKey(side, false); holdKey(RUN_KEY, false);
-            best = 1e9; stuckSince = Date.now();
-            continue;
-          }
-          state.status = `尋路中 座標(${p.x},${p.y})→(${wp.x},${wp.y})`;
-          paint();
-          // 按住不放連續走，方向變了才換鍵（不再連點）
-          const want = [];
-          if (Math.abs(dx) > 6) want.push(dx > 0 ? 'ArrowRight' : 'ArrowLeft');
-          if (Math.abs(dy) > 6) want.push(dy > 0 ? 'ArrowDown' : 'ArrowUp');
-          if (!isLast) want.push(RUN_KEY); // 全程跑步，最後精修才慢慢蹭
-          setHeld(want);
-          await sleep(130);
-        }
-      }
-      setHeld([]);
-      // 最後精修：小步點按慢慢蹭到定位，不衝過頭
-      const target = points[points.length - 1];
-      if (target) {
-        for (let i = 0; i < 40; i++) {
-          const p = readPos();
-          if (!p || p.map !== target.map) break;
-          const dx = target.x - p.x, dy = target.y - p.y;
-          if (Math.hypot(dx, dy) <= 3) break;
-          const key = Math.abs(dx) >= Math.abs(dy)
-            ? (dx > 0 ? 'ArrowRight' : 'ArrowLeft')
-            : (dy > 0 ? 'ArrowDown' : 'ArrowUp');
-          holdKey(key, true);
-          await sleep(55);
-          holdKey(key, false);
-          await sleep(130);
-        }
-      }
-      if (points.length >= 2) {
-        const a = points[points.length - 2], b = points[points.length - 1];
-        const dx = b.x - a.x, dy = b.y - a.y;
-        const face = Math.abs(dx) >= Math.abs(dy)
-          ? (dx > 0 ? 'ArrowRight' : 'ArrowLeft')
-          : (dy > 0 ? 'ArrowDown' : 'ArrowUp');
-        holdKey(face, true);
-        await sleep(90);
-        holdKey(face, false);
-      }
-      state.walking = false;
-      const pEnd = readPos();
-      const arrived = !target || (pEnd && pEnd.map === target.map && Math.hypot(target.x - pEnd.x, target.y - pEnd.y) <= 10);
-      state.lastWalkOk = arrived;
-      state.status = arrived ? label : `沒走到定位（差${pEnd && target ? Math.round(Math.hypot(target.x - pEnd.x, target.y - pEnd.y)) : '?'}），不亂丟`;
-      paint();
-      return arrived;
-    }
-    panel.querySelector('[data-f=gobox]').onclick = async (e) => {
-      e.target.blur();
-      if (state.walking) { state.walking = false; return; }
-      if (await walkRoute(route, '到出貨箱了，開始賣貨')) {
-        await sleep(500);
-        panel.querySelector('[data-f=sell]').click();
-      }
-    };
-    panel.querySelector('[data-f=gofish]').onclick = async (e) => {
-      e.target.blur();
-      if (state.walking) { state.walking = false; return; }
-      await walkRoute([...route].reverse(), '回到釣點了');
-    };
     // 全自動循環：釣到背包滿 -> 回出貨箱賣 -> 回釣點 -> 繼續。開始前背包先清空、路線先錄好。
     panel.querySelector('[data-f=fullauto]').onclick = async (e) => {
       e.target.blur();
-      if (state.fullAuto) { state.fullAuto = false; state.running = false; state.walking = false; state.selling = false; e.target.textContent = '🔁 全自動（滿→賣→回釣點）'; state.status = '全自動停止'; paint(); return; }
-      if (!route.length) { state.status = '還沒錄路線：先按「錄路線」從釣點走去出貨箱'; paint(); return; }
+      if (state.fullAuto) { state.fullAuto = false; state.running = false; state.selling = false; e.target.textContent = '🔁 全自動（滿→直賣）'; state.status = '全自動停止'; paint(); return; }
       const cap = Math.max(1, +panel.querySelector('[data-f=bagcap]').value || 3);
       state.fullAuto = true;
       e.target.textContent = '⏹ 全自動中…按我停止';
@@ -483,58 +294,19 @@
         await sleep(1500);
         if (!state.fullAuto) break;
         if (!full || (state.bites < cap && !state.bagFull && !state.bagInfo?.()?.full)) { state.status = '全自動停：釣魚先停了（體力低或沒畫面）'; break; }
-        state.status = `背包滿了（${state.bites}件），回出貨箱`; paint();
-        panel.querySelector('[data-f=gobox]').click();
-        const soldDone = await waitFor(() => !state.walking && !state.selling, 5 * 60 * 1000);
+        state.status = '背包滿了，直賣'; paint();
+        state.directSell();
         await sleep(800);
         if (!state.fullAuto) break;
-        if (!soldDone || !state.lastWalkOk) { state.status = '全自動停：沒走到出貨箱，沒亂丟。重錄路線再開'; break; }
-        state.status = '賣完了，回釣點'; paint();
-        panel.querySelector('[data-f=gofish]').click();
-        const backDone = await waitFor(() => !state.walking, 5 * 60 * 1000);
-        await sleep(800);
-        if (!state.fullAuto) break;
-        if (!backDone || !state.lastWalkOk) { state.status = '全自動停：沒走回釣點，重錄路線再開'; break; }
       }
       state.fullAuto = false;
-      e.target.textContent = '🔁 全自動（滿→賣→回釣點）';
+      e.target.textContent = '🔁 全自動（滿→直賣）';
       paint();
     };
     // 傳送/背包測試
     let tpPoint = null, snapA = null;
     const testOut = (t) => { panel.querySelector('[data-f=testout]').textContent = t; };
-    panel.querySelector('[data-f=tpsave]').onclick = (e) => { e.target.blur(); tpPoint = readPos(); testOut(tpPoint ? `傳送點 地圖${tpPoint.map} (${tpPoint.x},${tpPoint.y}) 方向${tpPoint.dir}` : '讀不到座標'); };
-    panel.querySelector('[data-f=tpgo]').onclick = async (e) => {
-      e.target.blur();
-      if (!tpPoint) { testOut('先存傳送點'); return; }
-      const box = findBox(); if (box == null) { testOut('找不到信箱'); return; }
-      testOut('傳送中…看人物有沒有跳過去');
-      for (let i = 0; i < 30; i++) {
-        const dv = new DataView(wasmMemory.buffer);
-        dv.setUint16(box + 0x58, tpPoint.map, true);
-        dv.setInt16(box + 0x5c, tpPoint.x, true);
-        dv.setInt16(box + 0x5e, tpPoint.y, true);
-        dv.setUint8(box + 0x60, tpPoint.dir);
-        await sleep(100);
-      }
-      const now = readPos();
-      testOut(`傳送後座標 地圖${now?.map} (${now?.x},${now?.y})，目標 (${tpPoint.x},${tpPoint.y})`);
-    };
     const gameBase = () => { const box = findBox(); if (box == null) return null; const v = new Uint32Array(wasmMemory.buffer); const game = v[box / 4 + 0x50 / 4] >>> 0; return { ewram: box - 0x3ff00, gameOff: game - 0x02000000 }; };
-    panel.querySelector('[data-f=snapA]').onclick = (e) => {
-      e.target.blur();
-      const g = gameBase(); if (!g) { testOut('找不到遊戲結構'); return; }
-      snapA = { g, data: new Uint8Array(wasmMemory.buffer.slice(g.ewram + g.gameOff, g.ewram + g.gameOff + 0x4000)) };
-      testOut('快照A好了。現在把一件東西丟掉或撿起來，再按比對B');
-    };
-    panel.querySelector('[data-f=snapB]').onclick = (e) => {
-      e.target.blur();
-      if (!snapA) { testOut('先按快照A'); return; }
-      const g = gameBase(); const now = new Uint8Array(wasmMemory.buffer, g.ewram + g.gameOff, 0x4000);
-      const diffs = [];
-      for (let i = 0; i < 0x4000; i++) if (now[i] !== snapA.data[i]) diffs.push(`+0x${i.toString(16)}:${snapA.data[i]}→${now[i]}`);
-      testOut(`變化 ${diffs.length} 處\n` + diffs.slice(0, 60).join(' '));
-    };
     // 背包/竹簍（七緒 ROM 挖出，離線驗證，線上未驗）
     const bagInfo = () => {
       const g = gameBase(); if (!g) return null;
@@ -569,50 +341,38 @@
       dv.setUint32(base + 0x1c1c, dv.getUint32(base + 0x1c1c, true) | 0x20, true);
       testOut('竹簍已寫入手持槽。看手上/選單有沒有，存檔重登確認');
     };
-    let points = {};
-    try { points = JSON.parse(localStorage.getItem('farmPoints') || '{}'); } catch (e) {}
-    const refreshPoints = () => {
-      const sel = panel.querySelector('[data-f=gopoint]');
-      sel.innerHTML = Object.keys(points).map((n) => `<option>${n}</option>`).join('') || '<option>（還沒存座標）</option>';
+    // 背包直賣：把背包物品寫進出貨箱清單（MpData now），背包清空。ID對照未驗，第一次小量測。
+    const PRICES = [60,80,60,250,30,60,100,80,500,250,80,120,120,40,80,50,60,80,100,180,350,80,100,150,200,300,800,100,150,200,300,500,800,300,400,500,600,750,1500,50,50,50,50,50,50,50,70,100,500,100,100,110,120,100,120,100,10,150,100,1000,50,120,200,10000,5000,200,100,400,500,600,1000,2000,300,700,800,1000,1500,4000,2000,2000,2000,2000,1,15,20,25,40,50,50,20000,10000,10000,55,60,100,80,75,70,68,65,62,60];
+    state.directSell = () => {
+      const g = gameBase(); if (!g) { testOut('找不到遊戲結構'); return false; }
+      const dv = new DataView(wasmMemory.buffer); const base = g.ewram + g.gameOff;
+      const DATA = g.ewram + 0x3f000;
+      if (dv.getUint32(DATA, true) !== 0x3144504d) { testOut('出貨箱資料還沒讀到，進遊戲後再按'); return false; }
+      const at = DATA + 0x6d0;
+      let kinds = Math.min(dv.getUint8(at + 2), 40);
+      let value = dv.getUint32(at + 4, true);
+      const cap = dv.getUint32(base + 0x1c38, true);
+      let sold = 0, gain = 0; const seen = [];
+      for (let i = 0; i < Math.min(cap, 8); i++) {
+        const slot = base + 0x1c3c + i * 4;
+        const id = dv.getUint8(slot + 1);
+        if (id > 0xaa) continue;
+        seen.push(id);
+        const price = PRICES[id] || 0;
+        if (price > 0) {
+          let found = -1;
+          for (let k = 0; k < kinds; k++) if (dv.getUint8(at + 8 + k) === id) found = k;
+          if (found < 0 && kinds < 40) { found = kinds++; dv.setUint8(at + 8 + found, id); dv.setUint16(at + 0x30 + found * 2, 0, true); }
+          if (found >= 0) { dv.setUint16(at + 0x30 + found * 2, dv.getUint16(at + 0x30 + found * 2, true) + 1, true); value += price; gain += price; sold++; }
+        }
+        dv.setUint8(slot, 0x0c); dv.setUint8(slot + 1, 0xab); dv.setUint8(slot + 2, 0); dv.setUint8(slot + 3, 3);
+      }
+      dv.setUint8(at + 2, kinds);
+      dv.setUint32(at + 4, value, true);
+      testOut(`直賣 ${sold} 件 +${gain}G（物品ID ${seen.join(',') || '無'}），出貨箱合計 ${value}G。存檔重登確認錢有沒有進`);
+      return sold > 0;
     };
-    refreshPoints();
-    panel.querySelectorAll('select').forEach((sel) => {
-      sel.addEventListener('pointerdown', (e) => e.stopPropagation());
-      sel.addEventListener('click', (e) => e.stopPropagation());
-      sel.addEventListener('keydown', (e) => e.stopPropagation());
-    });
-    panel.querySelector('[data-f=savepoint]').onclick = (e) => {
-      e.target.blur();
-      const p = readPos();
-      if (!p) { state.status = '讀不到座標（先進遊戲）'; paint(); return; }
-      const name = panel.querySelector('[data-f=pointname]').value;
-      points[name] = p;
-      try { localStorage.setItem('farmPoints', JSON.stringify(points)); } catch (err) {}
-      refreshPoints();
-    panel.querySelectorAll('select').forEach((sel) => {
-      sel.addEventListener('pointerdown', (e) => e.stopPropagation());
-      sel.addEventListener('click', (e) => e.stopPropagation());
-      sel.addEventListener('keydown', (e) => e.stopPropagation());
-    });
-      state.status = `已存座標「${name}」地圖${p.map} (${p.x},${p.y})`;
-      paint();
-    };
-    panel.querySelector('[data-f=copypoints]').onclick = async (e) => {
-      e.target.blur();
-      const text = JSON.stringify(points);
-      try { await navigator.clipboard.writeText(text); state.status = '座標已複製，貼給環奈'; }
-      catch (err) { state.status = text; }
-      paint();
-    };
-    panel.querySelector('[data-f=gopointbtn]').onclick = async (e) => {
-      e.target.blur();
-      const name = panel.querySelector('[data-f=gopoint]').value;
-      const p = points[name];
-      if (!p) { state.status = '還沒存這個座標'; paint(); return; }
-      const cur = readPos();
-      if (!cur || cur.map !== p.map) { state.status = `「${name}」在地圖${p.map}，你現在在地圖${cur ? cur.map : '?'}，先走到同一張地圖`; paint(); return; }
-      await walkRoute([p], `到「${name}」了`);
-    };
+    panel.querySelector('[data-f=directsell]').onclick = (e) => { e.target.blur(); state.directSell(); };
     let moneyCands = null;
     panel.querySelector('[data-f=moneyscan]').onclick = (e) => {
       e.target.blur();
