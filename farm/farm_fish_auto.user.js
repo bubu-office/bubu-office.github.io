@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         礦石鎮多人版 自動釣魚
 // @namespace    kanna.farm
-// @version      2.10.0
+// @version      2.11.0
 // @description  站到水邊、裝備釣魚竿後開啟：自動拋竿、偵測上鉤、拉竿、重複。v0.3：降低上鉤門檻、擴大監看範圍、連續變化也判定。v0.2：上鉤偵測改為每竿自動校準當地畫面噪音（水面動畫、天氣、NPC），用瞬間變化尖峰判斷，不用手調門檻。
 // @match        https://farm.lakkev.com/play*
 // @run-at       document-start
@@ -168,44 +168,44 @@
     if (panel || !document.body) return;
     panel = document.createElement('div');
     panel.style.cssText = 'position:fixed;right:10px;top:10px;z-index:99999;background:rgba(20,24,32,.92);color:#fff;' +
-      'font:13px/1.5 system-ui,sans-serif;padding:10px 12px;border-radius:10px;min-width:190px;box-shadow:0 2px 12px rgba(0,0,0,.4)';
+      'font:12px/1.4 system-ui,sans-serif;padding:8px 10px;border-radius:10px;width:230px;max-width:230px;max-height:92vh;overflow-y:auto;box-sizing:border-box;box-shadow:0 2px 12px rgba(0,0,0,.4)';
     panel.innerHTML =
       '<div data-f="head" style="font-weight:700;margin-bottom:6px;cursor:move;user-select:none;display:flex;justify-content:space-between;align-items:center">' +
-      '<span>🎣 自動釣魚 v2.10</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
+      '<span>🎣 自動釣魚 v2.11</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
       '<div data-f="body">' +
       '<div data-f="status">待機</div>' +
       '<div data-f="count">拋竿 0／上鉤 0</div>' +
       '<label style="display:block;margin-top:6px">最多拋竿 <input data-f="max" type="number" value="50" min="1" style="width:56px"></label>' +
       '<div style="margin-top:8px;display:flex;gap:6px">' +
-      '<button data-f="toggle" style="flex:1;padding:6px;cursor:pointer">開始</button>' +
-      '<button data-f="shot" style="padding:6px;cursor:pointer">存畫面</button></div>' +
-      '<button data-f="save" style="width:100%;margin-top:6px;padding:7px;cursor:pointer">💾 一鍵存檔</button>' +
-      '<button data-f="sell" style="width:100%;margin-top:6px;padding:7px;cursor:pointer">📦 自動賣貨（站出貨箱前）</button>' +
+      '<button data-f="toggle" style="flex:1;padding:4px;cursor:pointer">開始</button>' +
+      '<button data-f="shot" style="padding:4px;cursor:pointer">存畫面</button></div>' +
+      '<button data-f="save" style="width:100%;margin-top:6px;padding:5px;cursor:pointer">💾 一鍵存檔</button>' +
+      '<button data-f="sell" style="width:100%;margin-top:6px;padding:5px;cursor:pointer">📦 自動賣貨（站出貨箱前）</button>' +
       '<div style="display:flex;gap:6px;margin-top:6px">' +
-      '<button data-f="rec" style="flex:1;padding:6px;cursor:pointer">⏺ 錄路線</button>' +
-      '<button data-f="gobox" style="flex:1;padding:6px;cursor:pointer">🧭 回出貨箱賣</button>' +
-      '<button data-f="gofish" style="flex:1;padding:6px;cursor:pointer">🎣 回釣點</button></div>' +
+      '<button data-f="rec" style="flex:1;padding:4px;cursor:pointer">⏺ 錄路線</button>' +
+      '<button data-f="gobox" style="flex:1;padding:4px;cursor:pointer">🧭 回出貨箱賣</button>' +
+      '<button data-f="gofish" style="flex:1;padding:4px;cursor:pointer">🎣 回釣點</button></div>' +
       '<div data-f="stam" style="margin-top:6px">體力 --/--　疲勞 --</div>' +
       '<div style="height:7px;background:#333;border-radius:4px;overflow:hidden"><div data-f="stambar" style="height:100%;width:0;background:#5ac85a"></div></div>' +
       '<label style="display:block;margin-top:5px"><input data-f="autostop" type="checkbox" checked> 體力≤10 自動停</label>' +
-      '<div data-f="ship" style="margin-top:6px;font-size:12px;white-space:pre-line">出貨箱：--</div>' +
+      '<div data-f="ship" style="margin-top:6px;font-size:11px;white-space:pre-wrap;word-break:break-all">出貨箱：--</div>' +
       '<div style="display:flex;gap:6px;margin-top:6px">' +
       '<select data-f="pointname" style="flex:1;min-width:0">' +
       '<option>出貨箱前</option><option>雞小屋門口</option><option>動物小屋門口</option><option>家門口</option>' +
       '<option>釣點</option><option>雞舍飼料槽</option><option>牛舍飼料槽</option><option>海邊碼頭</option><option>礦場入口</option></select>' +
-      '<button data-f="savepoint" style="padding:6px;cursor:pointer">📍存座標</button></div>' +
+      '<button data-f="savepoint" style="padding:4px;cursor:pointer">📍存座標</button></div>' +
       '<div style="display:flex;gap:6px;margin-top:6px">' +
       '<select data-f="gopoint" style="flex:1;min-width:0"></select>' +
-      '<button data-f="gopointbtn" style="padding:6px;cursor:pointer">🧭去這裡</button>' +
-      '<button data-f="copypoints" style="padding:6px;cursor:pointer">複製座標</button></div>' +
+      '<button data-f="gopointbtn" style="padding:4px;cursor:pointer">🧭去這裡</button>' +
+      '<button data-f="copypoints" style="padding:4px;cursor:pointer">複製座標</button></div>' +
       '<div data-f="pos" style="margin-top:4px;font-size:12px;opacity:.85">座標 --</div>' +
       '<div style="display:flex;gap:6px;margin-top:6px;align-items:center">' +
       '<span>錢</span><input data-f="moneynow" type="number" placeholder="目前金額" style="width:90px">' +
-      '<button data-f="moneyscan" style="padding:6px;cursor:pointer">找位置</button></div>' +
+      '<button data-f="moneyscan" style="padding:4px;cursor:pointer">找位置</button></div>' +
       '<div style="display:flex;gap:6px;margin-top:6px;align-items:center">' +
       '<span>改成</span><input data-f="moneytarget" type="number" value="30000" style="width:90px">' +
-      '<button data-f="moneywrite" style="padding:6px;cursor:pointer">寫入</button>' +
-      '<button data-f="stamfill" style="padding:6px;cursor:pointer">⚡體力寫滿</button></div>' +
+      '<button data-f="moneywrite" style="padding:4px;cursor:pointer">寫入</button>' +
+      '<button data-f="stamfill" style="padding:4px;cursor:pointer">⚡體力寫滿</button></div>' +
       '<div style="opacity:.65;font-size:11px;margin-top:6px">先站到水邊、裝備釣魚竿再開始</div></div>';
     document.body.appendChild(panel);
     try {
