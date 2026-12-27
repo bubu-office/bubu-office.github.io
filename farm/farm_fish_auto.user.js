@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         礦石鎮多人版 自動釣魚
 // @namespace    kanna.farm
-// @version      2.19.0
+// @version      2.20.0
 // @description  站到水邊、裝備釣魚竿後開啟：自動拋竿、偵測上鉤、拉竿、重複。v0.3：降低上鉤門檻、擴大監看範圍、連續變化也判定。v0.2：上鉤偵測改為每竿自動校準當地畫面噪音（水面動畫、天氣、NPC），用瞬間變化尖峰判斷，不用手調門檻。
 // @match        https://farm.lakkev.com/play*
 // @run-at       document-start
@@ -173,7 +173,7 @@
     const sec = 'margin-top:10px;font-size:11px;opacity:.6;letter-spacing:1px';
     panel.innerHTML =
       '<div data-f="head" style="font-weight:700;cursor:move;user-select:none;display:flex;justify-content:space-between;align-items:center">' +
-      '<span>🎣 自動釣魚 v2.19</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
+      '<span>🎣 自動釣魚 v2.20</span><button data-f="fold" style="cursor:pointer;padding:0 7px">−</button></div>' +
       '<div data-f="body">' +
       '<div data-f="status" style="margin-top:6px">待機</div>' +
       '<div data-f="count" style="opacity:.85">拋竿 0／上鉤 0</div>' +
@@ -187,6 +187,12 @@
       '<div style="' + sec + '">賣貨</div>' +
       '<div data-f="ship" style="margin-top:4px;font-size:11px;white-space:pre-wrap;word-break:break-all;opacity:.9">出貨箱：--</div>' +
       '<button data-f="directsell" style="' + btn + ';width:100%;margin-top:4px">💰 背包直賣</button>' +
+      '<div style="display:flex;gap:6px;margin-top:6px;align-items:center"><select data-f="ore" style="flex:1;min-width:0">' +
+      '<option value="84">銅15G</option><option value="85">銀20G</option><option value="86">金25G</option><option value="87">秘銀40G</option>' +
+      '<option value="88">奧利哈剛50G</option><option value="89">精金50G</option><option value="95">鑽石100G</option><option value="96">綠寶石80G</option>' +
+      '<option value="91">粉紅鑽石10000G</option><option value="92">亞歷山大石10000G</option><option value="90">賢者之石20000G</option></select>' +
+      '<input data-f="orenum" type="number" value="1" min="1" max="99" style="width:48px">' +
+      '<button data-f="genore" style="' + btn + '">⛏️生礦</button></div>' +
       '<div style="' + sec + '">工具</div>' +
       '<div style="display:flex;gap:6px;margin-top:4px"><button data-f="bagup" style="' + btn + '">🎒 背包5格</button>' +
       '<button data-f="basket" style="' + btn + '">🧺 生竹簍</button></div>' +
@@ -371,6 +377,26 @@
       dv.setUint32(at + 4, value, true);
       testOut(`直賣 ${sold} 件 +${gain}G（物品ID ${seen.join(',') || '無'}），出貨箱合計 ${value}G。存檔重登確認錢有沒有進`);
       return sold > 0;
+    };
+    panel.querySelector('[data-f=genore]').onclick = (e) => {
+      e.target.blur();
+      const g = gameBase(); if (!g) { testOut('找不到遊戲結構'); return; }
+      const dv = new DataView(wasmMemory.buffer);
+      const DATA = g.ewram + 0x3f000;
+      if (dv.getUint32(DATA, true) !== 0x3144504d) { testOut('出貨箱資料還沒讀到'); return; }
+      const id = +panel.querySelector('[data-f=ore]').value;
+      const num = Math.max(1, Math.min(99, +panel.querySelector('[data-f=orenum]').value || 1));
+      const at = DATA + 0x6d0;
+      let kinds = Math.min(dv.getUint8(at + 2), 40);
+      let found = -1;
+      for (let k = 0; k < kinds; k++) if (dv.getUint8(at + 8 + k) === id) found = k;
+      if (found < 0) { if (kinds >= 40) { testOut('出貨箱種類滿了'); return; } found = kinds++; dv.setUint8(at + 8 + found, id); dv.setUint16(at + 0x30 + found * 2, 0, true); }
+      dv.setUint16(at + 0x30 + found * 2, dv.getUint16(at + 0x30 + found * 2, true) + num, true);
+      const gain = (PRICES[id] || 0) * num;
+      const value = dv.getUint32(at + 4, true) + gain;
+      dv.setUint8(at + 2, kinds);
+      dv.setUint32(at + 4, value, true);
+      testOut(`已生礦 ID${id} ×${num}，+${gain}G，出貨箱合計 ${value}G。存檔重登確認`);
     };
     panel.querySelector('[data-f=directsell]').onclick = (e) => { e.target.blur(); state.directSell(); };
     let moneyCands = null;
