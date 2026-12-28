@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         素城物語・自選事件
 // @namespace    tessera-auto-event-chen
-// @version      1.31.0
+// @version      1.31.1
 // @description  記住工作事件勝負、在選項旁標示勝率，可改為自動點選；亦可自動玩工地外快與打零工的鑑定助理、圖書館上架、便利店收銀、茶餐廳樓面、街坊遭遇對話、農田全自動（收割、澆水、播種、賣出）、旅遊團明信片拼圖（手動按一下才拼）、海生館全自動（餵魚、賣魚、補魚苗），演藝每日自動報名錄影（只接訪談、劇集、電台）、店舖管理只讀巡店與清單匯出、落場幫手自動玩（店內小遊戲，獨立開關預設關），並可把圖片轉成工作室的繪畫、家具或自家產品草稿（面板可收合，所有自動預設為關）
 // @match        https://tesseracity.online/*
 // @match        https://*.tesseracity.online/*
@@ -7249,7 +7249,8 @@
     }
     function 轉Lab(r,g,b){function f(c){c/=255;return c>0.04045?Math.pow((c+0.055)/1.055,2.4):c/12.92;}var R=f(r),G=f(g),B=f(b);var x=(R*0.4124+G*0.3576+B*0.1805)/0.95047,y=R*0.2126+G*0.7152+B*0.0722,z=(R*0.0193+G*0.1192+B*0.9505)/1.08883;function t(v){return v>0.008856?Math.cbrt(v):7.787*v+16/116;}var fx=t(x),fy=t(y),fz=t(z);return[116*fy-16,500*(fx-fy),200*(fy-fz)];}
     var Lab快取={};
-    function 色距(r,g,b,pr,pg,pb){var k=pr+','+pg+','+pb;var pl=Lab快取[k]||(Lab快取[k]=轉Lab(pr,pg,pb));var l=轉Lab(r,g,b);var dl=l[0]-pl[0],da=l[1]-pl[1],db=l[2]-pl[2];return dl*dl*1.4+da*da+db*db;}
+    var 輸入Lab快取={};
+    function 色距(r,g,b,pr,pg,pb){var k=pr+','+pg+','+pb;var pl=Lab快取[k]||(Lab快取[k]=轉Lab(pr,pg,pb));var ik=((r>>3)<<10)|((g>>3)<<5)|(b>>3);var l=輸入Lab快取[ik]||(輸入Lab快取[ik]=轉Lab(r&248,g&248,b&248));var dl=l[0]-pl[0],da=l[1]-pl[1],db=l[2]-pl[2];return dl*dl*1.4+da*da+db*db;}
     function 準備色盤(色盤, 透明) {
       var pal = 色盤 && 色盤.length ? 色盤 : 標準色盤32;
       var rgb = [];
