@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         素城物語・自選事件
 // @namespace    tessera-auto-event-chen
-// @version      1.31.2
+// @version      1.31.3
 // @description  記住工作事件勝負、在選項旁標示勝率，可改為自動點選；亦可自動玩工地外快與打零工的鑑定助理、圖書館上架、便利店收銀、茶餐廳樓面、街坊遭遇對話、農田全自動（收割、澆水、播種、賣出）、旅遊團明信片拼圖（手動按一下才拼）、海生館全自動（餵魚、賣魚、補魚苗），演藝每日自動報名錄影（只接訪談、劇集、電台）、店舖管理只讀巡店與清單匯出、落場幫手自動玩（店內小遊戲，獨立開關預設關），並可把圖片轉成工作室的繪畫、家具或自家產品草稿（面板可收合，所有自動預設為關）
 // @match        https://tesseracity.online/*
 // @match        https://*.tesseracity.online/*
@@ -7692,6 +7692,7 @@
       var w = 選.w || 48, h = 選.h || 48;
       var mid = 先縮小(rgba, sw, sh, 384);
       var adj = 調整色彩(mid.rgba, mid.w, mid.h, 選);
+      adj = 銳化(adj, mid.w, mid.h, 55, 選.透明門檻); // 縮小前先銳化，眼球等細節才留得住
       var 模式 = 選.放入 === '裁滿' ? '裁滿' : '完整';
       var 縮 = 縮放到畫布(adj, mid.w, mid.h, w, h, 模式);
       var 銳 = 銳化(縮, w, h, 選.銳利, 選.透明門檻);
