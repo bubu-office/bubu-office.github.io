@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         素城物語・自選事件
 // @namespace    tessera-auto-event-chen
-// @version      1.31.1
+// @version      1.31.2
 // @description  記住工作事件勝負、在選項旁標示勝率，可改為自動點選；亦可自動玩工地外快與打零工的鑑定助理、圖書館上架、便利店收銀、茶餐廳樓面、街坊遭遇對話、農田全自動（收割、澆水、播種、賣出）、旅遊團明信片拼圖（手動按一下才拼）、海生館全自動（餵魚、賣魚、補魚苗），演藝每日自動報名錄影（只接訪談、劇集、電台）、店舖管理只讀巡店與清單匯出、落場幫手自動玩（店內小遊戲，獨立開關預設關），並可把圖片轉成工作室的繪畫、家具或自家產品草稿（面板可收合，所有自動預設為關）
 // @match        https://tesseracity.online/*
 // @match        https://*.tesseracity.online/*
@@ -7462,7 +7462,8 @@
       var 亮 = Number(選.亮度) || 0;
       var 對 = Number(選.對比) || 0;
       var 鮮 = Number(選.鮮豔) || 0;
-      var auto=new Uint8ClampedArray(src);for(var ai=0;ai<auto.length;ai+=4){if(auto[ai+3]<8)continue;for(var ac=0;ac<3;ac++){var av=Math.pow(auto[ai+ac]/255,0.82);auto[ai+ac]=夾(((av-0.04)/0.92)*255,0,255);}}src=auto;
+      var mean=0,cnt=0;for(var mi=0;mi<src.length;mi+=16){if(src[mi+3]<8)continue;mean+=0.299*src[mi]+0.587*src[mi+1]+0.114*src[mi+2];cnt++;}mean=cnt?mean/cnt:128;
+      if(mean<85){var auto=new Uint8ClampedArray(src);var gam=mean<55?0.75:0.88;for(var ai=0;ai<auto.length;ai+=4){if(auto[ai+3]<8)continue;for(var ac=0;ac<3;ac++){auto[ai+ac]=夾(Math.pow(auto[ai+ac]/255,gam)*255,0,255);}}src=auto;}
       if (!亮 && !對 && !鮮) return src;
       var out = new Uint8ClampedArray(src);
       var cf = (100 + 夾(對, -50, 50)) / 100;
