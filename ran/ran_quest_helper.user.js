@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         RAN WEB 任務助手
 // @namespace    kanna.ran
-// @version      1.2.0
-// @description  任務助手：開任務面板→小視窗出現任務卡（要幹嘛+地圖座標）→點「帶我去」自動開大地圖選NPC尋路。大地圖NPC清單/目前地圖/座標也會抓並回填任務卡。每步成功/失敗都寫清楚，失敗給手動步驟。不卡：防抖掃描、限量掃描。
+// @version      1.3.0
+// @description  任務助手：開任務面板→小視窗出現任務卡（要幹嘛+地圖座標）→點「帶我去」自動開大地圖選NPC尋路。大地圖開在怪物資訊頁也會偵測並自動切NPC清單抓座標。每步成功/失敗都寫清楚，失敗給手動步驟。不卡：防抖掃描、限量掃描。
 // @match        https://ranweb.net/*
 // @run-at       document-start
 // @grant        none
@@ -16,7 +16,7 @@
   /* ============ 資料層：只解析 DOM 原文，不編造 ============ */
   const quests = new Map(); // name -> {name, objective, npc, map, coord, complete}
   const npcEntries = new Map(); // 大地圖清單 name -> {name, coord, quest, map}
-  const mapState = { currentMap: '', playerCoord: '' };
+  const mapState = { currentMap: '', playerCoord: '', viewMap: '', open: false, tab: '', tabsSeen: [], switchState: '' };
   const diag = { domHits: 0, mapHits: 0, scans: 0 };
 
   // 遊戲內實測過的才寫死
@@ -25,7 +25,7 @@
   };
 
   const QUEST_HINT = /任務|委託|檢定|尋找|回收|淨化|征服|呼叫|幫助新生|成績單|考試|試驗|介紹|擊敗|消滅|收集|對話/;
-  const MAP_HINT = /任務可完成|可交任務|NPC|傳送點|大地圖|自動尋路|怪物資訊|目前地圖|所在地圖/;
+  const MAP_HINT = /任務可完成|可交任務|NPC|傳送點|大地圖|自動尋路|怪物資訊|隊伍搜尋|顯示全部|掉落道具|目前地圖|所在地圖/;
   const NAME_RE = /(?:\[系統\]\s*任務[:：]?\s*|任務[:：]\s*)?((?:檢定|尋找|回收|淨化|征服)[^\s，。；、]{2,14}|幫助新生[^\s，。；、]{0,10}|[^\s:：，。；、]{2,24}?(?:任務|委託|呼叫|介紹|考試|試驗))/;
   const NPC_RE = /(?:找|前往|與|向|拜訪)\s*([^\s，。；、]{2,12}?)(?:對話|交談|報告|領取|處|那裡|。|，|$)/;
   const KILL_RE = /(?:擊敗|消滅|打倒|討伐)\s*([^\s，。；、]{2,16}?)(?:\s*[x×*]\s*(\d+))?(?:。|，|；|$)/;
@@ -177,6 +177,7 @@
     name = name.replace(/\s*(Lv\.?\s*\d+|\(\d+\))$/i, '').trim();
     if (!name || name.length < 2 || name.length > 20) return false;
     if (MAP_LINE_REJECT.test(name) || /[，。；、:]/.test(name)) return false;
+    if (/自動尋路|怪物資訊|隊伍搜尋|顯示全部|掉落道具/.test(name)) return false; // 祖先區塊黏到按鈕文字
     if (/\s/.test(name) && name.split(' ').length > 2) return false;
 
     const prev = npcEntries.get(name) || {};
@@ -185,7 +186,7 @@
       coord: coord || prev.coord || '',
       quest: questFlag || !!prev.quest,
       // 條目本身是地圖名（傳送點）就記自己，否則先掛目前地圖
-      map: prev.map || (extractMap(name) === name ? name : mapState.currentMap || ''),
+      map: prev.map || (extractMap(name) === name ? name : mapState.viewMap || mapState.currentMap || ''),
     });
     mergeMapIntoQuests();
     return true;
@@ -218,7 +219,8 @@
   function signature() {
     const qs = [...quests.values()].map(q => [q.name, q.objective, q.npc, q.map, q.coord].join('|')).join(';;');
     const es = [...npcEntries.values()].map(e => [e.name, e.coord, e.quest ? 1 : 0, e.map].join('|')).join(';;');
-    return qs + '##' + es + '##' + mapState.currentMap + mapState.playerCoord;
+    return qs + '##' + es + '##' + mapState.currentMap + mapState.playerCoord +
+      mapState.viewMap + mapState.open + mapState.tab + mapState.switchState;
   }
   function notifyIfChanged() {
     const sig = signature();
@@ -277,13 +279,23 @@
       box.style.cssText = 'border:1px solid #3a5a4a;border-radius:8px;padding:6px 7px;margin:0 0 5px;background:#16241c';
       const head = document.createElement('b');
       head.style.color = '#9fd';
-      head.textContent = '🗺 地圖' + (mapState.currentMap ? '：' + mapState.currentMap : '') +
-        (mapState.playerCoord ? ' ' + mapState.playerCoord : '');
+      const shownMap = mapState.viewMap || mapState.currentMap;
+      head.textContent = '🗺 地圖' + (shownMap ? '：' + shownMap : '') +
+        (mapState.playerCoord ? ' ' + mapState.playerCoord : '') +
+        (mapState.open ? '（大地圖開著' + (mapState.tab === 'monster' ? '·怪物資訊頁' : mapState.tab === 'npc' ? '·NPC頁' : '') + '）' : '');
       box.appendChild(head);
       const info = document.createElement('div');
       info.style.fontSize = '11px';
-      if (!entries.length && !mapState.currentMap) {
-        info.textContent = '地圖還沒讀到 — 打開大地圖（NPC 清單那頁），我會抓 NPC 和座標。';
+      if (!entries.length && mapState.open && mapState.tab === 'monster') {
+        info.textContent = mapState.switchState === 'no-npc-tab'
+          ? '大地圖已開（怪物資訊頁），但找不到 NPC 分頁按鈕（看到：' + (mapState.tabsSeen.join('/') || '無') + '）。手動點 NPC 分頁，我就會抓座標。'
+          : mapState.switchState === 'failed'
+            ? '大地圖已開（怪物資訊頁），自動切 NPC 試了 3 次還停在這頁。手動點 NPC 分頁，我就會抓座標。'
+            : '大地圖已開（怪物資訊頁）— 正在自動切到 NPC 清單抓座標…';
+      } else if (!entries.length && mapState.open) {
+        info.textContent = '大地圖已開，正在抓 NPC 和座標…';
+      } else if (!entries.length && !mapState.currentMap && !mapState.viewMap) {
+        info.textContent = '地圖還沒讀到 — 打開大地圖，我會自動切 NPC 清單抓座標。';
       } else {
         info.textContent = '讀到 NPC/地標 ' + entries.length + ' 個' +
           (questNpcs.length ? '，其中 ' + questNpcs.length + ' 個可交任務：' : '。');
@@ -331,7 +343,8 @@
         }
       }
       diagEl.textContent = '掃描 ' + diag.scans + ' 次 · 任務命中 ' + diag.domHits +
-        ' · 地圖命中 ' + diag.mapHits + ' · 任務 ' + quests.size + ' 個 · 地圖NPC ' + npcEntries.size + ' 個';
+        ' · 地圖命中 ' + diag.mapHits + ' · 任務 ' + quests.size + ' 個 · 地圖NPC ' + npcEntries.size + ' 個' +
+        ' · 大地圖' + (mapState.open ? '開(' + (mapState.tab || '分頁不明') + ')' : '關');
     }
     onChange = render;
 
@@ -348,7 +361,7 @@
           return NodeFilter.FILTER_ACCEPT;
         }
       });
-      let node, hits = 0, mapHits = 0, scanned = 0;
+      let node, hits = 0, mapHits = 0, scanned = 0, parsedMapLines = 0;
       const seen = new Set(), seenMap = new Set();
       while ((node = walker.nextNode()) && scanned < 8000 && (hits < 30 || mapHits < 120)) {
         scanned++;
@@ -368,13 +381,13 @@
             if (bt.length >= 3 && (COORD_RE.test(bt) || /任務可完成|可交任務/.test(bt) || /^\[\d+\]/.test(bt) || /目前地圖|所在地圖/.test(bt))) {
               if (!seenMap.has(bt)) {
                 seenMap.add(bt);
-                if (parseMapLine(bt)) { done = true; break; }
+                if (parseMapLine(bt)) { parsedMapLines++; done = true; break; }
                 // 半行（只有座標/只有任務可完成）解析失敗就繼續往上找整行
               } else if (npcEntries.size) { done = true; break; }
             }
             el = el.parentElement;
           }
-          if (!done && !seenMap.has(t)) { seenMap.add(t); parseMapLine(t); }
+          if (!done && !seenMap.has(t)) { seenMap.add(t); if (parseMapLine(t)) parsedMapLines++; }
         }
 
         if (isQuest && hits < 30) {
@@ -401,12 +414,93 @@
       diag.domHits = hits;
       diag.mapHits = mapHits;
       mergeMapIntoQuests();
+      detectMapAndSwitch(parsedMapLines);
+      mergeMapIntoQuests();
       notifyIfChanged();
       render(); // 更新診斷數字
     }
     function scheduleScan() {
       if (scanTimer) return;
       scanTimer = setTimeout(() => { scanTimer = null; scanDom(); }, 800);
+    }
+
+    /* 大地圖偵測：開在怪物資訊頁也要認得，並自動切 NPC 清單 */
+    let mapWasOpen = false, switchAttempts = 0, lastSwitchAt = 0;
+    function collectMapTabs() {
+      const tabs = { monster: null, party: null, npc: null, teleport: null, labels: [] };
+      const els = document.querySelectorAll('button,div,span,a,li,td');
+      for (const e of els) {
+        if (panel.contains(e) || e.children.length > 2) continue;
+        const t = normalizeText(e.textContent);
+        if (!t || t.length > 20) continue;
+        let kind = '';
+        if (/^怪物資訊$|^怪物$/.test(t)) kind = 'monster';
+        else if (/^隊伍搜尋$/.test(t)) kind = 'party';
+        else if (/^NPC(\s*\(\d+\))?$/i.test(t) || /^NPC(資訊|清單|列表|搜尋)$/i.test(t) || /^人物資訊$/.test(t)) kind = 'npc';
+        else if (/^傳送點(\s*\(\d+\))?$/.test(t)) kind = 'teleport';
+        if (!kind) continue;
+        // 同名多個時取子元素最少（最接近葉節點）的那個，點下去才準
+        if (!tabs[kind] || e.children.length < tabs[kind].children.length) tabs[kind] = e;
+        if (!tabs.labels.includes(t)) tabs.labels.push(t);
+      }
+      return tabs;
+    }
+    function tabMarkedActive(el) {
+      for (let e = el, i = 0; e && i < 3; e = e.parentElement, i++) {
+        const cls = String(e.className || '');
+        if (/(^|[\s_-])(active|selected|current|on)([\s_-]|$)/i.test(cls)) return true;
+        if (e.getAttribute && e.getAttribute('aria-selected') === 'true') return true;
+      }
+      return false;
+    }
+    function detectMapAndSwitch(parsedMapLines) {
+      const tabs = collectMapTabs();
+      const open = !!((tabs.monster && tabs.party) ||
+        (tabs.npc && (tabs.monster || tabs.party)) ||
+        (tabs.teleport && (tabs.monster || tabs.npc)));
+      mapState.open = open;
+      mapState.tabsSeen = tabs.labels;
+      if (!open) {
+        mapState.tab = ''; mapState.switchState = '';
+        mapWasOpen = false; switchAttempts = 0;
+        return;
+      }
+      if (!mapWasOpen) { mapWasOpen = true; switchAttempts = 0; }
+
+      // 目前看的地圖名（視窗標題整段就是地圖名）+ 底部座標「039 071」
+      const titleEl = [...document.querySelectorAll('div,span,td')]
+        .filter(e => !panel.contains(e) && e.children.length === 0)
+        .map(e => normalizeText(e.textContent))
+        .find(t => t.length >= 3 && t.length <= 14 && extractMap(t) === t);
+      if (titleEl) mapState.viewMap = titleEl;
+      const foot = findByText(/^\d{3}\s+\d{3}$/, 10);
+      if (foot) {
+        const p = foot.t.split(/\s+/).map(s => parseInt(s, 10));
+        mapState.playerCoord = '(' + p[0] + ',' + p[1] + ')';
+      }
+      // 地圖開著時抓到的 NPC 條目，補上正在看的地圖名
+      if (mapState.viewMap) for (const e of npcEntries.values()) if (!e.map) e.map = mapState.viewMap;
+
+      // 現在在哪一頁：分頁標記優先，其次看內容（怪物清單 vs NPC座標行）
+      let tab = '';
+      if (tabs.npc && tabMarkedActive(tabs.npc)) tab = 'npc';
+      else if (tabs.monster && tabMarkedActive(tabs.monster)) tab = 'monster';
+      else if (parsedMapLines > 0 || findByText(/任務可完成|可交任務/, 80)) tab = 'npc';
+      else if (findByText(/^顯示全部$/, 10) || findByText(/掉落道具/, 30)) tab = 'monster';
+      mapState.tab = tab;
+
+      if (tab === 'npc') { mapState.switchState = 'done'; return; }
+      // 在怪物頁（或分頁不明且還沒抓到 NPC）→ 自動切 NPC 清單
+      const needSwitch = tab === 'monster' || !npcEntries.size;
+      if (!needSwitch) return;
+      if (!tabs.npc) { mapState.switchState = 'no-npc-tab'; return; }
+      if (switchAttempts >= 3) { mapState.switchState = 'failed'; return; }
+      if (Date.now() - lastSwitchAt < 2500) { mapState.switchState = 'switching'; return; }
+      switchAttempts++;
+      lastSwitchAt = Date.now();
+      mapState.switchState = 'switching';
+      tabs.npc.click();
+      setTimeout(scanDom, 700); // 切過去後立刻掃 NPC 座標
     }
 
     const relevantText = t => {
@@ -431,8 +525,11 @@
     $('#rqh-rescan').onclick = () => {
       scanDom();
       const mapMsg = npcEntries.size
-        ? '地圖讀到 ' + npcEntries.size + ' 個 NPC' + (mapState.currentMap ? '（' + mapState.currentMap + '）' : '') + '。'
-        : '地圖還沒讀到：打開大地圖 NPC 清單再掃一次。';
+        ? '地圖讀到 ' + npcEntries.size + ' 個 NPC' + ((mapState.viewMap || mapState.currentMap) ? '（' + (mapState.viewMap || mapState.currentMap) + '）' : '') + '。'
+        : mapState.open
+          ? '大地圖已開（' + (mapState.tab === 'monster' ? '怪物資訊頁' : '分頁不明') + '），' +
+            (mapState.switchState === 'no-npc-tab' ? '找不到 NPC 分頁按鈕，手動點 NPC 分頁再掃。' : '正在自動切 NPC 清單，稍等再掃。')
+          : '地圖還沒讀到：打開大地圖再掃一次（會自動切 NPC 清單）。';
       showStatus(quests.size
         ? '掃描完成：讀到 ' + quests.size + ' 個任務。' + mapMsg + '點卡片按鈕就帶你去。'
         : '掃描完成但沒讀到任務。請先打開<b>任務面板</b>再掃。' + mapMsg,
@@ -467,7 +564,8 @@
         if (mapBtn) mapBtn.e.click();
         else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'm', code: 'KeyM', bubbles: true }));
         await sleep(900);
-        scanDom();
+        scanDom(); // 若開在怪物資訊頁，這裡會自動切 NPC 清單
+        if (mapState.open && mapState.tab === 'monster') { await sleep(1000); scanDom(); }
         const mapOpen = !!(findByText(/自動尋路/, 20) || findByText(/任務可完成|可交任務/, 80) ||
           findByText(/NPC\s*\(\d+\)/, 30) || findByText(/傳送點|怪物資訊/, 40) || npcEntries.size);
         if (!mapOpen) {
